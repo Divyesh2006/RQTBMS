@@ -1,0 +1,304 @@
+import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { useEffect } from 'react';
+import { motion } from 'framer-motion';
+import {
+  Users,
+  Clock,
+  Calendar,
+  ShoppingBag,
+  TrendingUp,
+  ArrowUpRight,
+  ArrowDownRight,
+} from 'lucide-react';
+import { Card, CardContent, CardHeader, CardTitle, Skeleton } from '@/components/ui';
+import { restaurantService } from '@/services/restaurantService';
+import { useAuthStore } from '@/store/authStore';
+import { useSocket } from '@/hooks/useSocket';
+import toast from 'react-hot-toast';
+
+export function RestaurantDashboard() {
+  const user = useAuthStore((state) => state.user);
+  const restaurantId = user?.restaurantId;
+  const queryClient = useQueryClient();
+  const { socket, joinRestaurantManagement, on, off } = useSocket();
+
+  const { data: stats, isLoading } = useQuery({
+    queryKey: ['restaurantStats', restaurantId],
+    queryFn: () => restaurantService.getDashboardStats(restaurantId!),
+    enabled: !!restaurantId,
+  });
+
+  const { data: recentOrders } = useQuery({
+    queryKey: ['recentOrders', restaurantId],
+    queryFn: () => restaurantService.getOrders(restaurantId!, { limit: 5 }),
+    enabled: !!restaurantId,
+  });
+
+  const { data: currentQueue } = useQuery({
+    queryKey: ['currentQueue', restaurantId],
+    queryFn: () => restaurantService.getQueue(restaurantId!),
+    enabled: !!restaurantId,
+    refetchInterval: 10000,
+  });
+
+  // Listen for real-time updates via WebSocket
+  useEffect(() => {
+    if (socket && restaurantId) {
+      // Join restaurant management room
+      joinRestaurantManagement(restaurantId);
+
+      // Listen for new orders
+      const unsubscribeOrder = on('new-order', (data) => {
+        toast.success(`New order received: ${data.orderNumber}`);
+        // Invalidate queries to refetch data
+        queryClient.invalidateQueries({ queryKey: ['restaurantStats', restaurantId] });
+        queryClient.invalidateQueries({ queryKey: ['recentOrders', restaurantId] });
+      });
+
+      // Listen for new bookings
+      const unsubscribeBooking = on('new-booking', (data) => {
+        toast.success(`New booking: ${data.confirmationCode}`);
+        queryClient.invalidateQueries({ queryKey: ['restaurantStats', restaurantId] });
+      });
+
+      // Listen for queue updates
+      const unsubscribeQueue = on('queue:updated', () => {
+        queryClient.invalidateQueries({ queryKey: ['currentQueue', restaurantId] });
+      });
+
+      return () => {
+        unsubscribeOrder?.();
+        unsubscribeBooking?.();
+        unsubscribeQueue?.();
+      };
+    }
+  }, [socket, restaurantId, queryClient, joinRestaurantManagement, on]);
+
+  const statCards = [
+    {
+      title: 'Current Queue',
+      value: currentQueue?.data?.length || 0,
+      icon: Users,
+      color: 'bg-primary-100 text-primary',
+      change: '+5%',
+      changeType: 'positive',
+    },
+    {
+      title: 'Avg Wait Time',
+      value: `${stats?.data?.avgWaitTime || 25} min`,
+      icon: Clock,
+      color: 'bg-secondary-100 text-secondary',
+      change: '-2 min',
+      changeType: 'positive',
+    },
+    {
+      title: "Today's Bookings",
+      value: stats?.data?.todayBookings || 0,
+      icon: Calendar,
+      color: 'bg-success/10 text-success',
+      change: '+12%',
+      changeType: 'positive',
+    },
+    {
+      title: "Today's Revenue",
+      value: `₹${stats?.data?.todayRevenue?.toFixed(2) || '0.00'}`,
+      icon: ShoppingBag,
+      color: 'bg-warning/10 text-warning',
+      change: '+8%',
+      changeType: 'positive',
+    },
+  ];
+
+  if (isLoading) {
+    return (
+      <div className="space-y-6">
+        <div className="grid sm:grid-cols-2 lg:grid-cols-4 gap-4">
+          {[...Array(4)].map((_, i) => (
+            <Skeleton key={i} className="h-32 rounded-xl" />
+          ))}
+        </div>
+        <div className="grid lg:grid-cols-2 gap-6">
+          <Skeleton className="h-80 rounded-xl" />
+          <Skeleton className="h-80 rounded-xl" />
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div className="space-y-6">
+      {/* Stats Cards */}
+      <div className="grid sm:grid-cols-2 lg:grid-cols-4 gap-4">
+        {statCards.map((stat, index) => (
+          <motion.div
+            key={stat.title}
+            initial={{ opacity: 0, y: 20 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={{ delay: index * 0.1 }}
+          >
+            <Card>
+              <CardContent className="p-4">
+                <div className="flex items-start justify-between mb-4">
+                  <div className={`p-2 rounded-lg ${stat.color}`}>
+                    <stat.icon className="w-5 h-5" />
+                  </div>
+                  <div
+                    className={`flex items-center gap-1 text-sm ${
+                      stat.changeType === 'positive' ? 'text-success' : 'text-error'
+                    }`}
+                  >
+                    {stat.changeType === 'positive' ? (
+                      <ArrowUpRight className="w-4 h-4" />
+                    ) : (
+                      <ArrowDownRight className="w-4 h-4" />
+                    )}
+                    <span>{stat.change}</span>
+                  </div>
+                </div>
+                <div>
+                  <p className="text-2xl font-bold text-neutral-900">{stat.value}</p>
+                  <p className="text-sm text-neutral-500">{stat.title}</p>
+                </div>
+              </CardContent>
+            </Card>
+          </motion.div>
+        ))}
+      </div>
+
+      <div className="grid lg:grid-cols-2 gap-6">
+        {/* Current Queue */}
+        <Card>
+          <CardHeader>
+            <CardTitle className="flex items-center gap-2">
+              <Users className="w-5 h-5" />
+              Current Queue
+            </CardTitle>
+          </CardHeader>
+          <CardContent>
+            {currentQueue?.data?.length === 0 ? (
+              <p className="text-neutral-500 text-center py-8">
+                No one in queue right now
+              </p>
+            ) : (
+              <div className="space-y-3">
+                {currentQueue?.data?.slice(0, 5).map((entry: any, index: number) => (
+                  <div
+                    key={entry.id}
+                    className="flex items-center justify-between p-3 bg-neutral-50 rounded-lg"
+                  >
+                    <div className="flex items-center gap-3">
+                      <div className="w-8 h-8 bg-primary text-white rounded-full flex items-center justify-center text-sm font-medium">
+                        {index + 1}
+                      </div>
+                      <div>
+                        <p className="font-medium text-neutral-900">
+                          {entry.user?.name || 'Guest'}
+                        </p>
+                        <p className="text-sm text-neutral-500">
+                          Party of {entry.partySize}
+                        </p>
+                      </div>
+                    </div>
+                    <div className="text-right">
+                      <p className="text-sm font-medium text-neutral-900">
+                        ~{entry.estimatedWait || 15} min
+                      </p>
+                      <p className="text-xs text-neutral-500">
+                        {new Date(entry.joinedAt).toLocaleTimeString([], {
+                          hour: '2-digit',
+                          minute: '2-digit',
+                        })}
+                      </p>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </CardContent>
+        </Card>
+
+        {/* Recent Orders */}
+        <Card>
+          <CardHeader>
+            <CardTitle className="flex items-center gap-2">
+              <ShoppingBag className="w-5 h-5" />
+              Recent Orders
+            </CardTitle>
+          </CardHeader>
+          <CardContent>
+            {recentOrders?.data?.length === 0 ? (
+              <p className="text-neutral-500 text-center py-8">
+                No orders yet today
+              </p>
+            ) : (
+              <div className="space-y-3">
+                {recentOrders?.data?.slice(0, 5).map((order: any) => (
+                  <div
+                    key={order.id}
+                    className="flex items-center justify-between p-3 bg-neutral-50 rounded-lg"
+                  >
+                    <div>
+                      <p className="font-medium text-neutral-900">
+                        Order #{order.id.slice(-6).toUpperCase()}
+                      </p>
+                      <p className="text-sm text-neutral-500">
+                        {order.items?.length || 0} items
+                      </p>
+                    </div>
+                    <div className="text-right">
+                      <p className="font-semibold text-primary">
+                        ₹{order.total?.toFixed(2)}
+                      </p>
+                      <span
+                        className={`text-xs px-2 py-0.5 rounded-full ${
+                          order.status === 'COMPLETED'
+                            ? 'bg-success/10 text-success'
+                            : order.status === 'PREPARING'
+                            ? 'bg-warning/10 text-warning'
+                            : 'bg-neutral-100 text-neutral-600'
+                        }`}
+                      >
+                        {order.status}
+                      </span>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </CardContent>
+        </Card>
+      </div>
+
+      {/* Quick Actions */}
+      <Card>
+        <CardHeader>
+          <CardTitle>Quick Actions</CardTitle>
+        </CardHeader>
+        <CardContent>
+          <div className="grid sm:grid-cols-2 md:grid-cols-4 gap-4">
+            <button className="p-4 bg-primary-50 rounded-xl text-left hover:bg-primary-100 transition-colors">
+              <Users className="w-6 h-6 text-primary mb-2" />
+              <p className="font-medium text-neutral-900">Call Next Guest</p>
+              <p className="text-sm text-neutral-500">Notify queue</p>
+            </button>
+            <button className="p-4 bg-secondary-50 rounded-xl text-left hover:bg-secondary-100 transition-colors">
+              <Calendar className="w-6 h-6 text-secondary mb-2" />
+              <p className="font-medium text-neutral-900">View Bookings</p>
+              <p className="text-sm text-neutral-500">Today's reservations</p>
+            </button>
+            <button className="p-4 bg-success/10 rounded-xl text-left hover:bg-success/20 transition-colors">
+              <ShoppingBag className="w-6 h-6 text-success mb-2" />
+              <p className="font-medium text-neutral-900">Kitchen View</p>
+              <p className="text-sm text-neutral-500">Pending orders</p>
+            </button>
+            <button className="p-4 bg-warning/10 rounded-xl text-left hover:bg-warning/20 transition-colors">
+              <TrendingUp className="w-6 h-6 text-warning mb-2" />
+              <p className="font-medium text-neutral-900">Analytics</p>
+              <p className="text-sm text-neutral-500">View reports</p>
+            </button>
+          </div>
+        </CardContent>
+      </Card>
+    </div>
+  );
+}

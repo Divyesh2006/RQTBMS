@@ -1,0 +1,9 @@
+export { RestaurantDashboard } from './RestaurantDashboard';
+export { TablesPage } from './TablesPage';
+export { MenuPage } from './MenuPage';
+export { QueueManagementPage } from './QueueManagementPage';
+export { KitchenDisplayPage } from './KitchenDisplayPage';
+export { BookingsPage } from './BookingsPage';
+export { OrdersPage } from './OrdersPage';
+export { AnalyticsPage } from './AnalyticsPage';
+export { SettingsPage } from './SettingsPage';
