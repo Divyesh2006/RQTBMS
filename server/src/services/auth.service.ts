@@ -1,6 +1,6 @@
-import bcrypt from 'bcrypt';
+import bcrypt from 'bcryptjs';
 import jwt from 'jsonwebtoken';
-import { prisma } from '../index';
+import { prisma } from '../lib/prisma';
 import { UserRole } from '@prisma/client';
 import { AppError } from '../middleware/errorHandler';
 import { JwtPayload } from '../middleware/auth';
@@ -23,7 +23,7 @@ export interface RegisterRestaurantInput {
   password: string;
   name?: string; // Frontend sends 'name'
   fullName?: string;
-  
+
   // Restaurant details
   restaurantName: string;
   description?: string;
@@ -45,6 +45,7 @@ const generateTokens = (user: { id: string; email: string; role: UserRole }) => 
     userId: user.id,
     email: user.email,
     role: user.role,
+    jti: uuidv4(), // Unique identifier for this token
   };
 
   const accessToken = jwt.sign(
@@ -54,7 +55,7 @@ const generateTokens = (user: { id: string; email: string; role: UserRole }) => 
   );
 
   const refreshToken = jwt.sign(
-    { userId: user.id },
+    { userId: user.id, jti: uuidv4() }, // Unique identifier for refresh token
     process.env.JWT_REFRESH_SECRET || 'refresh-secret',
     { expiresIn: '30d' } as jwt.SignOptions
   );
@@ -122,7 +123,12 @@ export const registerCustomer = async (input: RegisterCustomerInput) => {
   });
 
   return {
-    user,
+    user: {
+      id: user.id,
+      email: user.email,
+      fullName: user.fullName,
+      role: user.role,
+    },
     accessToken,
     refreshToken,
   };
@@ -135,7 +141,7 @@ export const registerRestaurant = async (input: RegisterRestaurantInput) => {
     restaurantName, description, cuisineType, address,
     openTime, closeTime, averageWaitTime,
   } = input;
-  
+
   const fullName = inputFullName || name || '';
 
   // Check if email already exists
@@ -273,6 +279,22 @@ export const login = async (input: LoginInput) => {
       select: { id: true, name: true, isApproved: true },
     });
     additionalData = { restaurants };
+  } else if (user.managedRestaurantId) {
+    const restaurant = await prisma.restaurant.findUnique({
+      where: { id: user.managedRestaurantId },
+      select: { id: true, name: true, isApproved: true },
+    });
+    if (restaurant) {
+      additionalData = { restaurants: [restaurant] };
+    }
+  } else if (user.kitchenRestaurantId) {
+    const restaurant = await prisma.restaurant.findUnique({
+      where: { id: user.kitchenRestaurantId },
+      select: { id: true, name: true, isApproved: true },
+    });
+    if (restaurant) {
+      additionalData = { restaurants: [restaurant] };
+    }
   }
 
   return {
@@ -360,6 +382,8 @@ export const getCurrentUser = async (userId: string) => {
       preferredLongitude: true,
       dietaryPreferences: true,
       createdAt: true,
+      managedRestaurantId: true,
+      kitchenRestaurantId: true,
     },
   });
 
@@ -381,6 +405,22 @@ export const getCurrentUser = async (userId: string) => {
       },
     });
     additionalData = { restaurants };
+  } else if ((user as any).managedRestaurantId) {
+    const restaurant = await prisma.restaurant.findUnique({
+      where: { id: (user as any).managedRestaurantId },
+      select: { id: true, name: true, isApproved: true, isActive: true, coverImage: true },
+    });
+    if (restaurant) {
+      additionalData = { restaurants: [restaurant] };
+    }
+  } else if ((user as any).kitchenRestaurantId) {
+    const restaurant = await prisma.restaurant.findUnique({
+      where: { id: (user as any).kitchenRestaurantId },
+      select: { id: true, name: true, isApproved: true, isActive: true, coverImage: true },
+    });
+    if (restaurant) {
+      additionalData = { restaurants: [restaurant] };
+    }
   }
 
   return { ...user, ...additionalData };

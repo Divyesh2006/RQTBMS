@@ -14,7 +14,7 @@ const router = Router();
 
 // All routes require authentication
 router.use(authenticate);
-router.use(authorize('RESTAURANT_OWNER', 'MANAGER', 'ADMIN'));
+router.use(authorize('RESTAURANT_OWNER', 'MANAGER', 'KITCHEN_STAFF', 'ADMIN'));
 
 // Restaurant profile
 router.get('/:restaurantId', restaurantController.getRestaurantProfile);
@@ -52,25 +52,35 @@ router.put('/:restaurantId/menu/items/:itemId/availability', restaurantControlle
 
 // Queue management
 router.get('/:restaurantId/queue', restaurantController.getQueue);
-router.put('/queue/:queueId/call', restaurantController.callCustomer);
-router.put('/queue/:queueId/seat', restaurantController.seatCustomer);
-router.delete('/queue/:queueId', restaurantController.removeFromQueue);
+router.post('/:restaurantId/queue/walk-in', restaurantController.addWalkIn);
+router.post('/:restaurantId/queue/:queueId/notify', restaurantController.notifyQueueGuest);
+router.put('/:restaurantId/queue/:queueId/call', restaurantController.callCustomer);
+router.post('/:restaurantId/queue/:queueId/seat', restaurantController.seatCustomer);
+router.delete('/:restaurantId/queue/:queueId', restaurantController.removeFromQueue);
 
 // Booking management
 router.get('/:restaurantId/bookings', restaurantController.getBookings);
-router.put('/bookings/:bookingId/confirm', restaurantController.confirmBooking);
-router.put('/bookings/:bookingId/reject', restaurantController.rejectBooking);
+router.put('/:restaurantId/bookings/:bookingId/status', restaurantController.updateBookingStatus);
+router.put('/:restaurantId/bookings/:bookingId/confirm', restaurantController.confirmBooking);
+router.put('/:restaurantId/bookings/:bookingId/reject', restaurantController.rejectBooking);
 
 // Order management
 router.get('/:restaurantId/orders', restaurantController.getOrders);
+router.post('/:restaurantId/orders', restaurantController.createOrder);
+router.post('/:restaurantId/tables/:tableId/bill', restaurantController.generateTableBill);
 router.put(
-  '/orders/:orderId/status',
+  '/:restaurantId/orders/:orderId/status',
   validate(updateOrderStatusSchema),
   restaurantController.updateOrderStatus
 );
-router.post('/orders/:orderId/kitchen', restaurantController.sendOrderToKitchen);
+router.post('/:restaurantId/orders/:orderId/kitchen', restaurantController.sendOrderToKitchen);
 
 // Analytics
 router.get('/:restaurantId/analytics', restaurantController.getAnalytics);
+router.get('/:restaurantId/analytics/waittime', restaurantController.getWaitTimeAnalytics);
+
+// Settings
+router.get('/:restaurantId/settings', restaurantController.getSettings);
+router.put('/:restaurantId/settings', restaurantController.updateSettings);
 
 export default router;

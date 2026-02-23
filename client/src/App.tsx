@@ -30,6 +30,7 @@ import { BookingsPage as RestaurantBookingsPage } from '@/pages/restaurant/Booki
 import { OrdersPage as RestaurantOrdersPage } from '@/pages/restaurant/OrdersPage';
 import { AnalyticsPage } from '@/pages/restaurant/AnalyticsPage';
 import { SettingsPage } from '@/pages/restaurant/SettingsPage';
+import { NetworkStatus } from '@/components/ui';
 
 const queryClient = new QueryClient({
   defaultOptions: {
@@ -61,7 +62,7 @@ function ProtectedRoute({
       case 'ADMIN':
         return <Navigate to="/admin" replace />;
       case 'RESTAURANT_OWNER':
-      case 'RESTAURANT_MANAGER':
+      case 'MANAGER':
       case 'KITCHEN_STAFF':
         return <Navigate to="/restaurant" replace />;
       default:
@@ -81,7 +82,7 @@ function PublicRoute({ children }: { children: React.ReactNode }) {
       case 'ADMIN':
         return <Navigate to="/admin" replace />;
       case 'RESTAURANT_OWNER':
-      case 'RESTAURANT_MANAGER':
+      case 'MANAGER':
       case 'KITCHEN_STAFF':
         return <Navigate to="/restaurant" replace />;
       default:
@@ -147,7 +148,7 @@ function App() {
           >
             <Route index element={<HomePage />} />
           </Route>
-          
+
           <Route
             path="/restaurant/:id"
             element={
@@ -208,7 +209,7 @@ function App() {
             path="/restaurant"
             element={
               <ProtectedRoute
-                allowedRoles={['RESTAURANT_OWNER', 'RESTAURANT_MANAGER', 'KITCHEN_STAFF']}
+                allowedRoles={['RESTAURANT_OWNER', 'MANAGER', 'KITCHEN_STAFF']}
               >
                 <RestaurantLayout />
               </ProtectedRoute>
@@ -254,6 +255,7 @@ function App() {
             }
           />
         </Routes>
+        <NetworkStatus />
       </BrowserRouter>
     </QueryClientProvider>
   );

@@ -17,6 +17,7 @@ A comprehensive real-time restaurant queue management and table booking system w
 - 📊 Real-time dashboard with key metrics
 - 🪑 Visual table management with drag-drop layout
 - 📝 Full menu management with categories
+- 🤖 AI-powered menu image generation
 - 👥 Queue management with walk-in support
 - 🔔 Instant notifications to customers
 - 👨‍🍳 Kitchen display system (KDS)
@@ -110,7 +111,13 @@ queuedine/
    JWT_REFRESH_SECRET="your-refresh-secret-key"
    PORT=3001
    CLIENT_URL="http://localhost:5173"
+   OPENAI_API_KEY="your-openai-api-key"  # Optional: For AI menu image generation
    ```
+
+   **Note:** To enable AI-powered menu image generation:
+   1. Get an API key from [OpenAI Platform](https://platform.openai.com/api-keys)
+   2. Add it to the `OPENAI_API_KEY` variable in `.env`
+   3. If not configured, menu items will be created without AI-generated images
 
 4. **Set up the database**
    ```bash
@@ -181,6 +188,44 @@ queuedine/
 - `order:updated` - Order status changed
 - `booking:confirmed` - Booking confirmed
 
+## AI-Powered Menu Image Generation
+
+QueueDine includes an AI-powered feature that automatically generates professional food images for menu items using OpenAI's DALL-E 3.
+
+### Features
+- 🎨 Automatic image generation based on menu item name and description
+- 📸 Professional food photography style
+- 🍽️ Restaurant-quality presentation
+- ⚡ Seamless integration with menu creation
+- 🔄 Fallback support if AI generation fails
+
+### How It Works
+1. When a restaurant owner adds a new menu item, the system automatically generates an image
+2. The AI creates a professional food photo based on the item name and description
+3. The generated image is instantly displayed in both the restaurant dashboard and customer menu
+4. If image generation fails or API key is not configured, the menu item is still created successfully
+
+### Setup
+1. Get your OpenAI API key from [OpenAI Platform](https://platform.openai.com/api-keys)
+2. Add the key to your `.env` file:
+   ```env
+   OPENAI_API_KEY=sk-your-api-key-here
+   ```
+3. Restart the server
+4. Create menu items - images will be generated automatically!
+
+### Cost Considerations
+- DALL-E 3 costs approximately $0.040 per image (1024x1024, standard quality)
+- Images are generated only when creating new menu items
+- Consider your budget when planning menu size
+- The feature is optional - menu items work perfectly without it
+
+### Disable AI Generation
+To disable automatic image generation but keep the feature available:
+- Simply don't add the `OPENAI_API_KEY` to your `.env` file
+- Menu items will be created without AI-generated images
+- You can still manually add image URLs
+
 ## Environment Variables
 
 | Variable | Description | Default |
@@ -190,6 +235,7 @@ queuedine/
 | `JWT_REFRESH_SECRET` | Secret for refresh tokens | - |
 | `PORT` | Server port | 3001 |
 | `CLIENT_URL` | Frontend URL for CORS | http://localhost:5173 |
+| `OPENAI_API_KEY` | OpenAI API key for AI image generation | (optional) |
 
 ## Scripts
 

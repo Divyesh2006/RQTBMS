@@ -1,6 +1,3 @@
-// This is your Prisma schema file,
-// learn more about it in the docs: https://pris.ly/d/prisma-schema
-
 generator client {
   provider = "prisma-client-js"
 }
@@ -9,8 +6,6 @@ datasource db {
   provider = "postgresql"
   url      = env("DATABASE_URL")
 }
-
-// ==================== ENUMS ====================
 
 enum UserRole {
   CUSTOMER
@@ -71,8 +66,6 @@ enum PaymentStatus {
   REFUNDED
 }
 
-// ==================== MODELS ====================
-
 model User {
   id                  String    @id @default(uuid())
   email               String    @unique
@@ -83,14 +76,16 @@ model User {
   profileImage        String?
   preferredLatitude   Float?
   preferredLongitude  Float?
-  dietaryPreferences  Json?     // Array of dietary preferences
+  dietaryPreferences  Json?
   isActive            Boolean   @default(true)
   isEmailVerified     Boolean   @default(false)
   lastLoginAt         DateTime?
+  // AI Tracking Fields
+  patienceScore       Float     @default(1.0)
+  totalVisits         Int       @default(0)
+  dropOffCount        Int       @default(0)
   createdAt           DateTime  @default(now())
   updatedAt           DateTime  @updatedAt
-
-  // Relations
   ownedRestaurants    Restaurant[]      @relation("RestaurantOwner")
   managedRestaurant   Restaurant?       @relation("RestaurantManager", fields: [managedRestaurantId], references: [id])
   managedRestaurantId String?
@@ -103,7 +98,7 @@ model User {
   notifications       Notification[]
   refreshTokens       RefreshToken[]
   currentTable        Table?            @relation("CurrentCustomer")
-
+  menuInteractions    MenuInteraction[]
   @@index([email])
   @@index([phone])
   @@index([role])
@@ -116,7 +111,6 @@ model RefreshToken {
   user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
   expiresAt DateTime
   createdAt DateTime @default(now())
-
   @@index([userId])
   @@index([token])
 }
@@ -134,22 +128,26 @@ model Restaurant {
   phone           String?
   email           String?
   coverImage      String?
-  images          String[]  // Array of image URLs
-  openingHours    Json?     // { monday: { open: "09:00", close: "22:00" }, ... }
+  images          String[]
+  openingHours    Json?
   openTime        String?   @default("09:00")
   closeTime       String?   @default("22:00")
-  tableLayoutData Json?     // Store entire floor plan as JSON
+  tableLayoutData Json?
   rating          Float     @default(0)
   totalReviews    Int       @default(0)
   isApproved      Boolean   @default(false)
   isActive        Boolean   @default(true)
   isOpen          Boolean   @default(true)
-  averageWaitTime Int       @default(30)  // Average wait time in minutes
-  priceRange      Int?      // 1-4 scale ($ to $$$$)
+  isAcceptingQueue Boolean  @default(true)
+  averageWaitTime Int       @default(30)
+  avgCleaningTimeMinutes Int @default(5)
+  priceRange      Int?
+  ml_model_data   Json?
+  ml_last_trained_at DateTime?
+  // AI Staffing Config
+  staffingConfig  Json?
   createdAt       DateTime  @default(now())
   updatedAt       DateTime  @updatedAt
-
-  // Relations
   managers        User[]           @relation("RestaurantManager")
   kitchenStaff    User[]           @relation("KitchenStaff")
   tables          Table[]
@@ -159,13 +157,48 @@ model Restaurant {
   bookings        Booking[]
   orders          Order[]
   reviews         Review[]
-
+  waitTimeAnalytics WaitTimeAnalytics[]
+  aiEstimationLogs AiEstimationLog[]
+  skipEvents       SkipEvent[]
+  analyticsSnapshots RestaurantAnalyticsSnapshot[]
+  menuInteractions    MenuInteraction[]
+  staffingRecommendations StaffingRecommendation[]
   @@index([ownerId])
   @@index([latitude, longitude])
   @@index([cuisineType])
-  @@index([isApproved])
-  @@index([isActive])
+  @@index([isApproved, isActive])
+  @@index([isOpen])
 }
+
+
+model MenuInteraction {
+  id           String     @id @default(uuid())
+  restaurantId String
+  restaurant   Restaurant @relation(fields: [restaurantId], references: [id], onDelete: Cascade)
+  userId       String
+  user         User       @relation(fields: [userId], references: [id], onDelete: Cascade)
+  menuItemId   String
+  menuItem     MenuItem   @relation(fields: [menuItemId], references: [id], onDelete: Cascade)
+  interactionType String  // 'VIEW', 'HOVER', 'CART_ADD'
+  durationMs   Int?
+  createdAt    DateTime   @default(now())
+  @@index([restaurantId, createdAt])
+  @@index([userId])
+}
+
+model StaffingRecommendation {
+  id              String     @id @default(uuid())
+  restaurantId    String
+  restaurant      Restaurant @relation(fields: [restaurantId], references: [id], onDelete: Cascade)
+  targetDate      DateTime
+  predictedDemand String     // 'LOW', 'MODERATE', 'HIGH', 'EXTREME'
+  recommendedStaffCount Int
+  reasoning       String?
+  isApplied       Boolean    @default(false)
+  createdAt       DateTime   @default(now())
+  @@index([restaurantId, targetDate])
+}
+
 
 model Table {
   id                String      @id @default(uuid())
@@ -173,25 +206,29 @@ model Table {
   restaurant        Restaurant  @relation(fields: [restaurantId], references: [id], onDelete: Cascade)
   tableNumber       String
   capacity          Int
-  positionX         Int?        // X coordinate on floor plan
-  positionY         Int?        // Y coordinate on floor plan
+  positionX         Int?
+  positionY         Int?
+  width             Float       @default(80)
+  height            Float       @default(80)
+  shape             String      @default("rectangle")
   tableType         TableType   @default(INDOOR)
   status            TableStatus @default(AVAILABLE)
   currentCustomerId String?     @unique
   currentCustomer   User?       @relation("CurrentCustomer", fields: [currentCustomerId], references: [id])
   seatedAt          DateTime?
   estimatedFreeAt   DateTime?
+  aiCurrentStage    String?
+  notes             String?
   createdAt         DateTime    @default(now())
   updatedAt         DateTime    @updatedAt
-
-  // Relations
   queueEntries      Queue[]
   bookings          Booking[]
   orders            Order[]
-
+  aiEstimationLogs  AiEstimationLog[]
+  skipEvents        SkipEvent[]
   @@unique([restaurantId, tableNumber])
-  @@index([restaurantId])
-  @@index([status])
+  @@index([restaurantId, status])
+  @@index([currentCustomerId])
 }
 
 model MenuCategory {
@@ -204,10 +241,7 @@ model MenuCategory {
   isActive     Boolean    @default(true)
   createdAt    DateTime   @default(now())
   updatedAt    DateTime   @updatedAt
-
-  // Relations
   items        MenuItem[]
-
   @@unique([restaurantId, name])
   @@index([restaurantId])
 }
@@ -222,21 +256,19 @@ model MenuItem {
   description     String?
   price           Float
   imageUrl        String?
-  preparationTime Int?         // Minutes to prepare
-  dietaryTags     String[]     // veg, non-veg, vegan, gluten-free, etc.
-  allergens       String[]     // nuts, dairy, shellfish, etc.
+  courseType      String?
+  preparationTime Int?
+  dietaryTags     String[]
+  allergens       String[]
   isAvailable     Boolean      @default(true)
   isPopular       Boolean      @default(false)
   displayOrder    Int          @default(0)
   createdAt       DateTime     @default(now())
   updatedAt       DateTime     @updatedAt
-
-  // Relations
   orderItems      OrderItem[]
-
-  @@index([restaurantId])
+  menuInteractions MenuInteraction[]
+  @@index([restaurantId, isAvailable])
   @@index([categoryId])
-  @@index([isAvailable])
 }
 
 model Queue {
@@ -248,21 +280,53 @@ model Queue {
   partySize         Int
   queuePosition     Int
   status            QueueStatus @default(WAITING)
-  estimatedWaitTime Int?        // Minutes
+  estimatedWaitTime Int?
+  erlang_c_estimate_mins Int?
+  aiConfidence      String?     @default("medium")
+  aiLikelyTable     String?
+  has_accessibility_needs Boolean @default(false)
+  is_vip            Boolean     @default(false)
+  join_channel      String?
+  actualWaitTime    Int?
   specialRequests   String?
   joinedAt          DateTime    @default(now())
   calledAt          DateTime?
   seatedAt          DateTime?
+  arrivalDeadlineAt DateTime?
+  completedAt       DateTime?
   tableId           String?
   table             Table?      @relation(fields: [tableId], references: [id])
-
-  // Relations
   orders            Order[]
+  aiEstimationLogs  AiEstimationLog[]
+  skippedEvents     SkipEvent[] @relation("SkippedEntry")
+  allocatedEvents   SkipEvent[] @relation("AllocatedEntry")
+  @@index([restaurantId, status, queuePosition])
+  @@index([customerId, joinedAt])
+  @@index([restaurantId, joinedAt(sort: Desc)])
+  @@index([tableId])
+}
 
-  @@index([restaurantId])
-  @@index([customerId])
-  @@index([status])
-  @@index([queuePosition])
+model WaitTimeAnalytics {
+  id                  String   @id @default(uuid())
+  restaurantId        String
+  restaurant          Restaurant @relation(fields: [restaurantId], references: [id], onDelete: Cascade)
+  date                DateTime @db.Date
+  hour                Int
+  dayOfWeek           Int
+  partySize           Int
+  queuePosition       Int
+  peopleAheadInQueue  Int
+  estimatedWaitTime   Int
+  actualWaitTime      Int
+  availableTables     Int
+  totalTables         Int
+  occupiedTables      Int
+  queueLength         Int
+  predictionError     Int
+  predictionAccuracy  Float
+  createdAt           DateTime @default(now())
+  @@index([restaurantId, date, partySize])
+  @@index([restaurantId, dayOfWeek, hour])
 }
 
 model Booking {
@@ -278,19 +342,16 @@ model Booking {
   partySize       Int
   status          BookingStatus @default(PENDING)
   specialRequests String?
-  tablePreference String?       // "window", "outdoor", "private", etc.
+  tablePreference String?
   confirmationCode String       @unique
   reminderSent    Boolean       @default(false)
   createdAt       DateTime      @default(now())
   updatedAt       DateTime      @updatedAt
-
-  // Relations
   orders          Order[]
-
-  @@index([restaurantId])
+  @@index([restaurantId, bookingDate])
   @@index([customerId])
-  @@index([bookingDate])
   @@index([status])
+  @@index([confirmationCode])
 }
 
 model Order {
@@ -314,20 +375,19 @@ model Order {
   specialInstructions String?
   paymentStatus       PaymentStatus @default(PENDING)
   paymentMethod       String?
-  paymentIntentId     String?       // Stripe payment intent ID
+  paymentIntentId     String?
+  estimatedReadyMinutes Int?
+  kitchenSentAt       DateTime?
   estimatedReadyAt    DateTime?
   preparedAt          DateTime?
   servedAt            DateTime?
   createdAt           DateTime      @default(now())
   updatedAt           DateTime      @updatedAt
-
-  // Relations
   items               OrderItem[]
-
-  @@index([restaurantId])
-  @@index([customerId])
-  @@index([status])
-  @@index([createdAt])
+  @@index([restaurantId, status, kitchenSentAt])
+  @@index([customerId, createdAt(sort: Desc)])
+  @@index([createdAt(sort: Desc)])
+  @@index([orderNumber])
 }
 
 model OrderItem {
@@ -338,10 +398,9 @@ model OrderItem {
   menuItem      MenuItem @relation(fields: [menuItemId], references: [id])
   quantity      Int
   priceAtOrder  Float
-  customizations Json?   // Special requests for this item
+  customizations Json?
   notes         String?
   createdAt     DateTime @default(now())
-
   @@index([orderId])
   @@index([menuItemId])
 }
@@ -352,13 +411,12 @@ model Review {
   restaurant   Restaurant @relation(fields: [restaurantId], references: [id])
   customerId   String
   customer     User       @relation(fields: [customerId], references: [id])
-  rating       Int        // 1-5
+  rating       Int
   comment      String?
   images       String[]
-  isVerified   Boolean    @default(false) // Verified purchase
+  isVerified   Boolean    @default(false)
   createdAt    DateTime   @default(now())
   updatedAt    DateTime   @updatedAt
-
   @@index([restaurantId])
   @@index([customerId])
 }
@@ -367,15 +425,70 @@ model Notification {
   id                String   @id @default(uuid())
   userId            String
   user              User     @relation(fields: [userId], references: [id], onDelete: Cascade)
-  type              String   // queue_update, booking_confirmed, order_ready, etc.
+  type              String
   title             String
   message           String
   isRead            Boolean  @default(false)
-  relatedEntityType String?  // restaurant, order, booking, queue
+  relatedEntityType String?
   relatedEntityId   String?
   createdAt         DateTime @default(now())
+  @@index([userId, isRead, createdAt(sort: Desc)])
+  @@index([relatedEntityType, relatedEntityId])
+}
 
-  @@index([userId])
-  @@index([isRead])
-  @@index([createdAt])
+model AiEstimationLog {
+  id                      String     @id @default(uuid())
+  restaurantId            String
+  restaurant              Restaurant @relation(fields: [restaurantId], references: [id], onDelete: Cascade)
+  queueEntryId            String?
+  queueEntry              Queue?     @relation(fields: [queueEntryId], references: [id])
+  tableId                 String?
+  table                   Table?     @relation(fields: [tableId], references: [id])
+  predictedWaitMins       Int?
+  actualWaitMins          Int?
+  errorMinutes            Int?
+  accuracyPercent         Float?
+  predictionMethod        String?
+  confidence              String?
+  contextSnapshot         Json?
+  aiResponseRaw           Json?
+  createdAt               DateTime   @default(now())
+  @@index([restaurantId, createdAt(sort: Desc)])
+  @@index([queueEntryId])
+  @@index([tableId])
+}
+
+model SkipEvent {
+  id                    String     @id @default(uuid())
+  restaurantId          String
+  restaurant            Restaurant @relation(fields: [restaurantId], references: [id], onDelete: Cascade)
+  skippedQueueEntryId   String
+  skippedQueueEntry     Queue      @relation("SkippedEntry", fields: [skippedQueueEntryId], references: [id])
+  allocatedQueueEntryId String
+  allocatedQueueEntry   Queue      @relation("AllocatedEntry", fields: [allocatedQueueEntryId], references: [id])
+  tableId               String
+  table                 Table      @relation(fields: [tableId], references: [id])
+  reason                String
+  fairnessScore         Int
+  managerApproved       Boolean    @default(false)
+  createdAt             DateTime   @default(now())
+  @@index([restaurantId, createdAt])
+}
+
+model RestaurantAnalyticsSnapshot {
+  id                  String     @id @default(uuid())
+  restaurantId        String
+  restaurant          Restaurant @relation(fields: [restaurantId], references: [id], onDelete: Cascade)
+  snapshotHour        DateTime
+  avgWaitMins         Float
+  avgAiAccuracy       Float
+  totalQueueJoins     Int
+  totalSeated         Int
+  totalNoShows        Int
+  peakQueueLen        Int
+  aiPredictCount      Int
+  erlangPredictCount  Int
+  createdAt           DateTime   @default(now())
+  @@unique([restaurantId, snapshotHour])
+  @@index([restaurantId, snapshotHour])
 }

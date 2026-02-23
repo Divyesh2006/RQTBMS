@@ -46,11 +46,15 @@ export const useAuthStore = create<AuthState>()(
     }),
     {
       name: 'queuedine-auth',
-      version: 1, // Increment version to force migration
+      version: 2, // Force migration to fix restaurantId helper
       migrate: (persistedState: any, version: number) => {
-        // Migrate old data to add restaurantId helper
-        if (version === 0 && persistedState.user) {
-          persistedState.user.restaurantId = persistedState.user.restaurants?.[0]?.id;
+        if (version < 2 && persistedState.user) {
+          // Robust restaurantId extraction
+          const user = persistedState.user;
+          persistedState.user.restaurantId =
+            user.restaurants?.[0]?.id ||
+            user.managedRestaurantId ||
+            user.kitchenRestaurantId;
         }
         return persistedState;
       },

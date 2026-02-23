@@ -1,15 +1,30 @@
 import { useQuery } from '@tanstack/react-query';
 import { motion } from 'framer-motion';
-import { Clock, MapPin, CheckCircle, XCircle, AlertCircle } from 'lucide-react';
+import { Clock, CheckCircle, XCircle, AlertCircle } from 'lucide-react';
 import { Card, CardContent, Badge, Skeleton } from '@/components/ui';
 import { customerService } from '@/services/customerService';
+import { useSocket } from '@/hooks/useSocket';
 import type { Order } from '@/types';
+import { useEffect } from 'react';
+import { useQueryClient } from '@tanstack/react-query';
 
 export function OrdersPage() {
+  const queryClient = useQueryClient();
+  const { socket, on } = useSocket();
+
   const { data: orders, isLoading } = useQuery({
     queryKey: ['myOrders'],
-    queryFn: () => customerService.getMyOrders(),
+    queryFn: () => customerService.getOrderHistory(),
   });
+
+  useEffect(() => {
+    if (socket) {
+      const unsubscribe = on('order:updated', () => {
+        queryClient.invalidateQueries({ queryKey: ['myOrders'] });
+      });
+      return () => unsubscribe?.();
+    }
+  }, [socket, queryClient, on]);
 
   const getStatusIcon = (status: Order['status']) => {
     switch (status) {
@@ -23,13 +38,14 @@ export function OrdersPage() {
   };
 
   const getStatusBadge = (status: Order['status']) => {
-    const variants: Record<Order['status'], 'success' | 'warning' | 'error' | 'default'> = {
-      PENDING: 'warning',
+    const variants: Record<Order['status'], 'success' | 'warning' | 'danger' | 'default'> = {
+      PLACED: 'default',
       CONFIRMED: 'default',
       PREPARING: 'warning',
       READY: 'success',
+      SERVED: 'success',
       COMPLETED: 'success',
-      CANCELLED: 'error',
+      CANCELLED: 'danger',
     };
     return <Badge variant={variants[status]}>{status}</Badge>;
   };
@@ -47,7 +63,7 @@ export function OrdersPage() {
     );
   }
 
-  const orderList = orders?.data || [];
+  const orderList = orders || [];
 
   return (
     <div className="pb-6">
@@ -117,7 +133,7 @@ export function OrdersPage() {
                         </span>
                       </div>
                       <span className="font-semibold text-primary">
-                        ₹{order.total.toFixed(2)}
+                        ₹{(order.totalAmount || 0).toFixed(2)}
                       </span>
                     </div>
                   </div>

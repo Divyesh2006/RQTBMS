@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import { authenticate, authorize, AuthRequest } from '../middleware/auth';
-import { prisma, io } from '../index';
+import { prisma } from '../lib/prisma';
+import { getIO } from '../lib/socket';
 import { Response, NextFunction } from 'express';
 import { emitToUser, emitToAdmin } from '../socket';
 
@@ -101,7 +102,7 @@ router.put('/restaurants/:id/approve', async (req: AuthRequest, res: Response, n
     });
 
     // Notify restaurant owner
-    emitToUser(io, restaurant.ownerId, 'restaurant-approved', {
+    emitToUser(getIO(), restaurant.ownerId, 'restaurant-approved', {
       restaurantId: id,
       restaurantName: restaurant.name,
       message: 'Congratulations! Your restaurant has been approved and is now live.',
@@ -140,7 +141,7 @@ router.put('/restaurants/:id/reject', async (req: AuthRequest, res: Response, ne
     }
 
     // Notify owner
-    emitToUser(io, restaurant.ownerId, 'restaurant-rejected', {
+    emitToUser(getIO(), restaurant.ownerId, 'restaurant-rejected', {
       restaurantId: id,
       restaurantName: restaurant.name,
       reason,
@@ -177,7 +178,7 @@ router.put('/restaurants/:id/suspend', async (req: AuthRequest, res: Response, n
     });
 
     // Notify owner
-    emitToUser(io, restaurant.ownerId, 'restaurant-suspended', {
+    emitToUser(getIO(), restaurant.ownerId, 'restaurant-suspended', {
       restaurantId: id,
       reason,
       message: 'Your restaurant has been suspended.',

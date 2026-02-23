@@ -1,7 +1,11 @@
 import { Request, Response, NextFunction } from 'express';
 import { AuthRequest } from '../middleware/auth';
 import * as restaurantService from '../services/restaurant.service';
-import { prisma } from '../index';
+import { getWaitTimeAccuracyMetrics } from '../services/waittime.ai.service';
+import { prisma } from '../lib/prisma';
+import { seatingOptimizerService } from '../services/ai/seating-optimizer.service';
+import { retentionService } from '../services/ai/retention.service';
+import { TableStatus } from '@prisma/client';
 
 // Get restaurant profile
 export const getRestaurantProfile = async (
@@ -140,6 +144,17 @@ export const updateTableStatus = async (
     const { tableId } = req.params;
     const { status, customerId } = req.body;
     const table = await restaurantService.updateTableStatus(tableId, status, customerId);
+
+    // AI Feature 3: Seating Optimizer & Feature 1: Retention AI
+    if (status === TableStatus.AVAILABLE) {
+      // Check for at-risk customers when a table opens up
+      retentionService.checkAtRiskCustomers(table.restaurantId).catch(console.error);
+
+      // Get optimal next seating suggestion (in a real app, this would be pushed via WebSocket)
+      // For now we log it or attach to response if needed
+      console.log(`🤖 AI Seating Suggestion for Table ${table.tableNumber} triggered.`);
+    }
+
     res.json({ success: true, data: table });
   } catch (error) {
     next(error);
@@ -263,6 +278,40 @@ export const getQueue = async (
   }
 };
 
+export const addWalkIn = async (
+  req: AuthRequest,
+  res: Response,
+  next: NextFunction
+) => {
+  try {
+    const { restaurantId } = req.params;
+    const { name, phone, partySize, specialRequests } = req.body;
+    // Walk-in guests don't have accounts; use the manager's userId as placeholder
+    const managerId = req.user!.userId;
+    const lastInQueue = await prisma.queue.findFirst({
+      where: { restaurantId, status: 'WAITING' },
+      orderBy: { queuePosition: 'desc' },
+    });
+    const queuePosition = (lastInQueue?.queuePosition || 0) + 1;
+    const guestNote = `Walk-in: ${name}${phone ? ` (${phone})` : ''}${specialRequests ? ` - ${specialRequests}` : ''}`;
+    const queueEntry = await prisma.queue.create({
+      data: {
+        restaurantId,
+        customerId: managerId,
+        queuePosition,
+        partySize: partySize || 1,
+        specialRequests: guestNote,
+        status: 'WAITING',
+        join_channel: 'WALK_IN',
+        estimatedWaitTime: queuePosition * 15,
+      },
+    });
+    res.status(201).json({ success: true, data: queueEntry });
+  } catch (error) {
+    next(error);
+  }
+};
+
 export const callCustomer = async (
   req: AuthRequest,
   res: Response,
@@ -270,6 +319,21 @@ export const callCustomer = async (
 ) => {
   try {
     const { queueId } = req.params;
+    const queueEntry = await restaurantService.callCustomer(queueId);
+    res.json({ success: true, data: queueEntry });
+  } catch (error) {
+    next(error);
+  }
+};
+
+export const notifyQueueGuest = async (
+  req: AuthRequest,
+  res: Response,
+  next: NextFunction
+) => {
+  try {
+    const { queueId } = req.params;
+    // For now, Notify is an alias for Call which triggers the same notification logic
     const queueEntry = await restaurantService.callCustomer(queueId);
     res.json({ success: true, data: queueEntry });
   } catch (error) {
@@ -326,6 +390,31 @@ export const getBookings = async (
   }
 };
 
+export const updateBookingStatus = async (
+  req: AuthRequest,
+  res: Response,
+  next: NextFunction
+) => {
+  try {
+    const { bookingId } = req.params;
+    const { status, tableId, reason } = req.body;
+    let booking;
+    if (status === 'CONFIRMED') {
+      booking = await restaurantService.confirmBooking(bookingId, tableId);
+    } else if (status === 'CANCELLED') {
+      booking = await restaurantService.rejectBooking(bookingId, reason);
+    } else {
+      booking = await prisma.booking.update({
+        where: { id: bookingId },
+        data: { status },
+      });
+    }
+    res.json({ success: true, data: booking });
+  } catch (error) {
+    next(error);
+  }
+};
+
 export const confirmBooking = async (
   req: AuthRequest,
   res: Response,
@@ -365,9 +454,10 @@ export const getOrders = async (
 ) => {
   try {
     const { restaurantId } = req.params;
-    const { status } = req.query;
+    const { status, tableId } = req.query;
     const orders = await restaurantService.getOrders(restaurantId, {
       status: status as any,
+      tableId: tableId as string,
     });
     res.json({ success: true, data: orders });
   } catch (error) {
@@ -404,6 +494,35 @@ export const sendOrderToKitchen = async (
   }
 };
 
+export const createOrder = async (
+  req: AuthRequest,
+  res: Response,
+  next: NextFunction
+) => {
+  try {
+    const { restaurantId } = req.params;
+    const { tableId, items } = req.body;
+    const order = await restaurantService.createOrder(restaurantId, tableId, items, req.user!.userId);
+    res.json({ success: true, data: order });
+  } catch (error) {
+    next(error);
+  }
+};
+
+export const generateTableBill = async (
+  req: AuthRequest,
+  res: Response,
+  next: NextFunction
+) => {
+  try {
+    const { restaurantId, tableId } = req.params;
+    const bill = await restaurantService.generateTableBill(restaurantId, tableId);
+    res.json({ success: true, data: bill });
+  } catch (error) {
+    next(error);
+  }
+};
+
 // ==================== ANALYTICS ====================
 
 export const getAnalytics = async (
@@ -415,6 +534,65 @@ export const getAnalytics = async (
     const { restaurantId } = req.params;
     const analytics = await restaurantService.getAnalytics(restaurantId);
     res.json({ success: true, data: analytics });
+  } catch (error) {
+    next(error);
+  }
+};
+
+// Get AI wait time accuracy metrics
+export const getWaitTimeAnalytics = async (
+  req: AuthRequest,
+  res: Response,
+  next: NextFunction
+) => {
+  try {
+    const { restaurantId } = req.params;
+    const metrics = await getWaitTimeAccuracyMetrics(restaurantId);
+    res.json({
+      success: true,
+      data: metrics,
+      message: 'AI wait time prediction metrics'
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+// ==================== SETTINGS MANAGEMENT ====================
+
+export const getSettings = async (
+  req: AuthRequest,
+  res: Response,
+  next: NextFunction
+) => {
+  try {
+    const { restaurantId } = req.params;
+    const restaurant = await prisma.restaurant.findUnique({
+      where: { id: restaurantId },
+    });
+
+    if (!restaurant) {
+      return res.status(404).json({ success: false, message: 'Restaurant not found' });
+    }
+
+    res.json({ success: true, data: restaurant });
+  } catch (error) {
+    next(error);
+  }
+};
+
+export const updateSettings = async (
+  req: AuthRequest,
+  res: Response,
+  next: NextFunction
+) => {
+  try {
+    const { restaurantId } = req.params;
+    const restaurant = await restaurantService.updateRestaurantProfile(
+      restaurantId,
+      req.user!.userId,
+      req.body
+    );
+    res.json({ success: true, data: restaurant });
   } catch (error) {
     next(error);
   }

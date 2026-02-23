@@ -1,6 +1,8 @@
 import { Request, Response, NextFunction } from 'express';
 import { AuthRequest } from '../middleware/auth';
 import * as customerService from '../services/customer.service';
+import { personalizationService } from '../services/ai/personalization.service';
+import { prepSyncService } from '../services/ai/prep-sync.service';
 
 // Get nearby restaurants
 export const getNearbyRestaurants = async (
@@ -10,10 +12,10 @@ export const getNearbyRestaurants = async (
 ) => {
   try {
     const { latitude, longitude, radius, cuisineType, priceRange, sortBy } = req.query;
-    
+
     const lat = latitude ? parseFloat(latitude as string) : undefined;
     const lng = longitude ? parseFloat(longitude as string) : undefined;
-    
+
     const restaurants = await customerService.getNearbyRestaurants(
       lat,
       lng,
@@ -40,14 +42,17 @@ export const getRestaurantDetails = async (
   res: Response,
   next: NextFunction
 ) => {
+  const { id } = req.params;
   try {
-    const { id } = req.params;
+    console.log(`[CustomerController] getRestaurantDetails hit for ID: ${id}`);
     const restaurant = await customerService.getRestaurantDetails(id);
+    console.log(`[CustomerController] Details found for ${id}`);
     res.json({
       success: true,
       data: restaurant,
     });
   } catch (error) {
+    console.error(`[CustomerController] Error for ID ${id}:`, error);
     next(error);
   }
 };
@@ -72,13 +77,19 @@ export const getLiveTableStatus = async (
 
 // Get restaurant menu
 export const getRestaurantMenu = async (
-  req: Request,
+  req: AuthRequest,
   res: Response,
   next: NextFunction
 ) => {
   try {
     const { id } = req.params;
     const menu = await customerService.getRestaurantMenu(id);
+
+    // AI Feature 4: Log menu browsing for Prep-Sync
+    if (req.user) {
+      prepSyncService.logInteraction(id, req.user.userId, 'ROOT', 'VIEW').catch(console.error);
+    }
+
     res.json({
       success: true,
       data: menu,
@@ -106,6 +117,8 @@ export const joinQueue = async (
       success: true,
       message: 'Successfully joined queue',
       data: queueEntry,
+      // AI Feature 7: Personalized Order-Ahead Recommendation
+      recommendations: await personalizationService.getOrderAheadRecommendations(req.user!.userId, restaurantId).catch(() => []),
     });
   } catch (error) {
     next(error);
@@ -180,7 +193,7 @@ export const createBooking = async (
       tablePreference,
       specialRequests,
     } = req.body;
-    
+
     const booking = await customerService.createBooking(
       req.user!.userId,
       restaurantId,

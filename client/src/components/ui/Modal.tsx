@@ -10,6 +10,7 @@ interface ModalProps {
   title?: string;
   size?: 'sm' | 'md' | 'lg' | 'xl' | 'full';
   className?: string;
+  contentClassName?: string;
   showCloseButton?: boolean;
 }
 
@@ -28,6 +29,7 @@ export function Modal({
   title,
   size = 'md',
   className,
+  contentClassName,
   showCloseButton = true,
 }: ModalProps) {
   return (
@@ -78,7 +80,7 @@ export function Modal({
               )}
 
               {/* Content */}
-              <div className="p-6">{children}</div>
+              <div className={cn("p-6", contentClassName)}>{children}</div>
             </motion.div>
           </div>
         </Fragment>

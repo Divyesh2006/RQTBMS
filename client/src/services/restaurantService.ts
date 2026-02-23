@@ -188,7 +188,7 @@ export const restaurantService = {
   // Orders
   getOrders: async (
     restaurantId: string,
-    params?: { status?: string; limit?: number; date?: string }
+    params?: { status?: string; limit?: number; date?: string; tableId?: string }
   ) => {
     const response = await api.get(`/restaurant/${restaurantId}/orders`, {
       params,
@@ -205,6 +205,16 @@ export const restaurantService = {
       `/restaurant/${restaurantId}/orders/${orderId}/status`,
       { status }
     );
+    return response.data;
+  },
+
+  createOrder: async (restaurantId: string, tableId: string, items: { menuItemId: string; quantity: number }[]) => {
+    const response = await api.post(`/restaurant/${restaurantId}/orders`, { tableId, items });
+    return response.data;
+  },
+
+  generateBill: async (restaurantId: string, tableId: string) => {
+    const response = await api.post(`/restaurant/${restaurantId}/tables/${tableId}/bill`);
     return response.data;
   },
 
@@ -241,6 +251,17 @@ export const restaurantService = {
     }>
   ) => {
     const response = await api.put(`/restaurant/${restaurantId}/settings`, data);
+    return response.data;
+  },
+
+  // AI Features
+  getStaffingRecommendations: async (restaurantId: string) => {
+    const response = await api.get(`/restaurant/${restaurantId}/ai/staffing`);
+    return response.data;
+  },
+
+  getPrepAlerts: async (restaurantId: string) => {
+    const response = await api.get(`/restaurant/${restaurantId}/ai/prep-sync`);
     return response.data;
   },
 };

@@ -1,37 +1,30 @@
-import { useState, useEffect } from 'react';
+import { useEffect, forwardRef } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
-import { motion, AnimatePresence } from 'framer-motion';
+import { motion, AnimatePresence, LayoutGroup } from 'framer-motion';
 import {
-  Clock,
-  ChefHat,
-  Check,
   AlertTriangle,
   Timer,
-  Filter,
+  Zap,
+  ChevronRight,
 } from 'lucide-react';
 import {
   Button,
-  Card,
-  CardContent,
-  CardHeader,
-  CardTitle,
   Badge,
-  Skeleton,
+  GlobalStateOverlay,
 } from '@/components/ui';
 import { restaurantService } from '@/services/restaurantService';
 import { useAuthStore } from '@/store/authStore';
 import { useSocket } from '@/hooks/useSocket';
-import type { Order } from '@/types';
+import type { Order, OrderItem } from '@/types';
+import { cn } from '@/utils/cn';
 
-type FilterStatus = 'all' | 'PENDING' | 'CONFIRMED' | 'PREPARING' | 'READY';
+type ColumnID = 'incoming' | 'preparing' | 'ready';
 
 export function KitchenDisplayPage() {
   const user = useAuthStore((state) => state.user);
   const restaurantId = user?.restaurantId;
   const { socket, joinKitchen, joinRestaurantManagement, on } = useSocket();
   const queryClient = useQueryClient();
-
-  const [filter, setFilter] = useState<FilterStatus>('all');
 
   const { data: orders, isLoading } = useQuery({
     queryKey: ['kitchenOrders', restaurantId],
@@ -50,295 +43,272 @@ export function KitchenDisplayPage() {
 
   useEffect(() => {
     if (socket && restaurantId) {
-      // Join kitchen room
       joinKitchen(restaurantId);
-      // Also join restaurant management for general updates
       joinRestaurantManagement(restaurantId);
 
-      // Listen for new orders
-      const unsubscribe1 = on('new-order', () => {
-        queryClient.invalidateQueries({ queryKey: ['kitchenOrders', restaurantId] });
-      });
+      const refresh = () => queryClient.invalidateQueries({ queryKey: ['kitchenOrders', restaurantId] });
 
-      const unsubscribe2 = on('order:new', () => {
-        queryClient.invalidateQueries({ queryKey: ['kitchenOrders', restaurantId] });
-      });
-
-      const unsubscribe3 = on('order:updated', () => {
-        queryClient.invalidateQueries({ queryKey: ['kitchenOrders', restaurantId] });
-      });
+      const unsubscribe1 = on('order:new', refresh);
+      const unsubscribe2 = on('order:updated', refresh);
 
       return () => {
         unsubscribe1?.();
         unsubscribe2?.();
-        unsubscribe3?.();
       };
     }
   }, [socket, restaurantId, queryClient, joinKitchen, joinRestaurantManagement, on]);
 
   const orderList: Order[] = orders?.data || [];
-  
-  const filteredOrders =
-    filter === 'all'
-      ? orderList.filter((o) => ['PENDING', 'CONFIRMED', 'PREPARING', 'READY'].includes(o.status))
-      : orderList.filter((o) => o.status === filter);
 
-  const pendingOrders = orderList.filter((o) => o.status === 'PENDING');
-  const preparingOrders = orderList.filter((o) => o.status === 'PREPARING');
-  const readyOrders = orderList.filter((o) => o.status === 'READY');
+  const columns = {
+    incoming: orderList.filter(o => ['PLACED', 'CONFIRMED'].includes(o.status)),
+    preparing: orderList.filter(o => o.status === 'PREPARING'),
+    ready: orderList.filter(o => o.status === 'READY'),
+  };
 
   const getNextStatus = (currentStatus: Order['status']): Order['status'] | null => {
     const flow: Record<Order['status'], Order['status'] | null> = {
-      PENDING: 'CONFIRMED',
+      PLACED: 'CONFIRMED',
       CONFIRMED: 'PREPARING',
       PREPARING: 'READY',
-      READY: 'COMPLETED',
+      READY: 'SERVED',
+      SERVED: 'COMPLETED',
       COMPLETED: null,
       CANCELLED: null,
     };
     return flow[currentStatus];
   };
 
-  const getStatusColor = (status: Order['status']) => {
-    switch (status) {
-      case 'PENDING':
-        return 'border-warning bg-warning/5';
-      case 'CONFIRMED':
-        return 'border-secondary bg-secondary/5';
-      case 'PREPARING':
-        return 'border-primary bg-primary/5';
-      case 'READY':
-        return 'border-success bg-success/5';
-      default:
-        return 'border-neutral-200';
-    }
-  };
-
-  const getTimeSinceOrder = (createdAt: string) => {
-    const minutes = Math.round(
-      (Date.now() - new Date(createdAt).getTime()) / 60000
-    );
-    return minutes;
-  };
-
   if (isLoading) {
     return (
-      <div className="space-y-6">
-        <div className="flex items-center justify-between">
-          <Skeleton className="h-8 w-48" />
-          <Skeleton className="h-10 w-64" />
-        </div>
-        <div className="grid md:grid-cols-2 lg:grid-cols-3 gap-4">
-          {[...Array(6)].map((_, i) => (
-            <Skeleton key={i} className="h-64 rounded-xl" />
-          ))}
-        </div>
-      </div>
+      <GlobalStateOverlay
+        type="loading"
+        className="bg-[#0A0A0B]"
+        message="Initializing Kitchen Command Center..."
+      />
     );
   }
 
   return (
-    <div className="space-y-6">
+    <div className="min-h-screen bg-[#0A0A0B] text-white p-6 -m-4 md:-m-8">
       {/* Header */}
-      <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
+      <div className="flex items-center justify-between mb-8 px-2">
         <div>
-          <h1 className="text-2xl font-heading font-bold text-neutral-900">
-            Kitchen Display
+          <h1 className="text-4xl font-black tracking-tighter flex items-center gap-3">
+            <span className="w-3 h-3 bg-primary rounded-full animate-pulse" />
+            KITCHEN COMMAND
           </h1>
-          <p className="text-neutral-600">
-            {pendingOrders.length} pending • {preparingOrders.length} preparing •{' '}
-            {readyOrders.length} ready
+          <p className="text-white/40 font-bold uppercase tracking-[0.2em] text-xs mt-1">
+            {orderList.length} Active Sequences • AI Optimized Flow
           </p>
         </div>
-
-        {/* Filters */}
-        <div className="flex gap-2 flex-wrap">
-          {(['all', 'PENDING', 'CONFIRMED', 'PREPARING', 'READY'] as const).map(
-            (status) => (
-              <button
-                key={status}
-                onClick={() => setFilter(status)}
-                className={`px-4 py-2 rounded-lg text-sm font-medium transition-colors ${
-                  filter === status
-                    ? 'bg-primary text-white'
-                    : 'bg-neutral-100 text-neutral-600 hover:bg-neutral-200'
-                }`}
-              >
-                {status === 'all' ? 'All' : status}
-              </button>
-            )
-          )}
+        <div className="flex gap-4">
+          <div className="bg-white/5 border border-white/10 px-6 py-3 rounded-2xl flex items-center gap-4">
+            <div className="text-right">
+              <p className="text-[10px] font-black text-white/40 uppercase tracking-widest leading-none mb-1">Kitchen Load</p>
+              <p className="text-xl font-black leading-none italic">{(orderList.length * 15 / 60).toFixed(1)}H</p>
+            </div>
+            <Zap className="w-6 h-6 text-amber-400" />
+          </div>
         </div>
       </div>
 
-      {/* Stats */}
-      <div className="grid grid-cols-4 gap-4">
-        <Card className="border-l-4 border-l-warning">
-          <CardContent className="p-4">
-            <p className="text-3xl font-bold text-warning">{pendingOrders.length}</p>
-            <p className="text-sm text-neutral-500">New Orders</p>
-          </CardContent>
-        </Card>
-        <Card className="border-l-4 border-l-secondary">
-          <CardContent className="p-4">
-            <p className="text-3xl font-bold text-secondary">
-              {orderList.filter((o) => o.status === 'CONFIRMED').length}
-            </p>
-            <p className="text-sm text-neutral-500">Confirmed</p>
-          </CardContent>
-        </Card>
-        <Card className="border-l-4 border-l-primary">
-          <CardContent className="p-4">
-            <p className="text-3xl font-bold text-primary">{preparingOrders.length}</p>
-            <p className="text-sm text-neutral-500">Preparing</p>
-          </CardContent>
-        </Card>
-        <Card className="border-l-4 border-l-success">
-          <CardContent className="p-4">
-            <p className="text-3xl font-bold text-success">{readyOrders.length}</p>
-            <p className="text-sm text-neutral-500">Ready</p>
-          </CardContent>
-        </Card>
-      </div>
-
-      {/* Orders Grid */}
-      {filteredOrders.length === 0 ? (
-        <Card>
-          <CardContent className="py-12 text-center">
-            <ChefHat className="w-16 h-16 text-neutral-300 mx-auto mb-4" />
-            <h2 className="text-xl font-semibold text-neutral-900 mb-2">
-              No active orders
-            </h2>
-            <p className="text-neutral-600">
-              New orders will appear here automatically
-            </p>
-          </CardContent>
-        </Card>
-      ) : (
-        <div className="grid md:grid-cols-2 lg:grid-cols-3 gap-4">
-          <AnimatePresence>
-            {filteredOrders.map((order) => {
-              const timeSince = getTimeSinceOrder(order.createdAt);
-              const isUrgent = timeSince > 15 && order.status !== 'READY';
-
-              return (
-                <motion.div
-                  key={order.id}
-                  initial={{ opacity: 0, scale: 0.9 }}
-                  animate={{ opacity: 1, scale: 1 }}
-                  exit={{ opacity: 0, scale: 0.9 }}
-                  layout
-                >
-                  <Card
-                    className={`${getStatusColor(order.status)} border-2 ${
-                      isUrgent ? 'animate-pulse' : ''
-                    }`}
-                  >
-                    <CardHeader className="pb-2">
-                      <div className="flex items-start justify-between">
-                        <div>
-                          <CardTitle className="text-lg">
-                            Order #{order.id.slice(-6).toUpperCase()}
-                          </CardTitle>
-                          <p className="text-sm text-neutral-500">
-                            Table {order.tableId || 'N/A'}
-                          </p>
-                        </div>
-                        <div className="text-right">
-                          <Badge
-                            variant={
-                              order.status === 'PENDING'
-                                ? 'warning'
-                                : order.status === 'READY'
-                                ? 'success'
-                                : 'default'
-                            }
-                          >
-                            {order.status}
-                          </Badge>
-                          <div
-                            className={`flex items-center gap-1 mt-2 text-sm ${
-                              isUrgent ? 'text-error' : 'text-neutral-500'
-                            }`}
-                          >
-                            {isUrgent ? (
-                              <AlertTriangle className="w-4 h-4" />
-                            ) : (
-                              <Timer className="w-4 h-4" />
-                            )}
-                            <span>{timeSince} min</span>
-                          </div>
-                        </div>
-                      </div>
-                    </CardHeader>
-                    <CardContent>
-                      <div className="space-y-2 mb-4">
-                        {order.items?.map((item) => (
-                          <div
-                            key={item.id}
-                            className="flex items-center justify-between py-2 border-b border-neutral-100 last:border-0"
-                          >
-                            <div className="flex items-center gap-2">
-                              <span className="w-6 h-6 bg-neutral-100 rounded text-center text-sm font-medium">
-                                {item.quantity}
-                              </span>
-                              <span className="font-medium">
-                                {item.menuItem?.name || 'Item'}
-                              </span>
-                            </div>
-                          </div>
-                        ))}
-                      </div>
-
-                      {order.specialInstructions && (
-                        <div className="bg-warning/10 text-warning-dark p-2 rounded-lg text-sm mb-4">
-                          <strong>Note:</strong> {order.specialInstructions}
-                        </div>
-                      )}
-
-                      <div className="flex gap-2">
-                        {getNextStatus(order.status) && (
-                          <Button
-                            className="flex-1"
-                            onClick={() =>
-                              updateOrderMutation.mutate({
-                                orderId: order.id,
-                                status: getNextStatus(order.status)!,
-                              })
-                            }
-                            isLoading={updateOrderMutation.isPending}
-                          >
-                            {order.status === 'PENDING'
-                              ? 'Accept'
-                              : order.status === 'CONFIRMED'
-                              ? 'Start Preparing'
-                              : order.status === 'PREPARING'
-                              ? 'Mark Ready'
-                              : 'Complete'}
-                          </Button>
-                        )}
-                        {order.status !== 'READY' && (
-                          <Button
-                            variant="outline"
-                            onClick={() =>
-                              updateOrderMutation.mutate({
-                                orderId: order.id,
-                                status: 'CANCELLED',
-                              })
-                            }
-                          >
-                            Cancel
-                          </Button>
-                        )}
-                      </div>
-                    </CardContent>
-                  </Card>
-                </motion.div>
-              );
-            })}
-          </AnimatePresence>
-        </div>
-      )}
+      {/* Kanban Pillars */}
+      <LayoutGroup>
+        {orderList.length > 0 ? (
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-6 h-[calc(100vh-12rem)] min-h-[600px]">
+            <OrderColumn
+              id="incoming"
+              title="Incoming"
+              orders={columns.incoming}
+              color="amber"
+              onAction={(order) => updateOrderMutation.mutate({ orderId: order.id, status: getNextStatus(order.status)! })}
+            />
+            <OrderColumn
+              id="preparing"
+              title="Preparing"
+              orders={columns.preparing}
+              color="primary"
+              onAction={(order) => updateOrderMutation.mutate({ orderId: order.id, status: getNextStatus(order.status)! })}
+            />
+            <OrderColumn
+              id="ready"
+              title="Ready"
+              orders={columns.ready}
+              color="emerald"
+              onAction={(order) => updateOrderMutation.mutate({ orderId: order.id, status: getNextStatus(order.status)! })}
+            />
+          </div>
+        ) : (
+          <GlobalStateOverlay
+            type="empty"
+            title="Silence in the Kitchen"
+            message="No active orders at the moment. The calm before the storm."
+            className="bg-transparent text-white h-[60vh]"
+          />
+        )}
+      </LayoutGroup>
     </div>
   );
 }
+
+interface OrderColumnProps {
+  id: ColumnID;
+  title: string;
+  orders: Order[];
+  color: 'amber' | 'primary' | 'emerald';
+  onAction: (order: Order) => void;
+}
+
+function OrderColumn({ title, orders, color, onAction }: OrderColumnProps) {
+  const colorMap = {
+    amber: 'border-amber-500/50 bg-amber-500/10 text-amber-500',
+    primary: 'border-primary/50 bg-primary/10 text-primary',
+    emerald: 'border-emerald-500/50 bg-emerald-500/10 text-emerald-500',
+  };
+
+  const glowMap = {
+    amber: 'shadow-[0_0_40px_-15px_rgba(245,158,11,0.3)]',
+    primary: 'shadow-[0_0_40px_-15px_rgba(var(--primary-rgb),0.3)]',
+    emerald: 'shadow-[0_0_40px_-15px_rgba(16,185,129,0.3)]',
+  };
+
+  return (
+    <div className="flex flex-col h-full gap-4">
+      <div className={cn(
+        "flex items-center justify-between px-6 py-4 rounded-2xl border backdrop-blur-xl",
+        colorMap[color]
+      )}>
+        <h2 className="font-black uppercase tracking-widest text-sm flex items-center gap-2">
+          {title}
+          <div className="w-2 h-2 rounded-full bg-current animate-pulse" />
+        </h2>
+        <span className="font-black italic">{orders.length}</span>
+      </div>
+
+      <div className="flex-1 overflow-y-auto pr-2 space-y-4 custom-scrollbar">
+        <AnimatePresence mode="popLayout">
+          {orders.map((order) => (
+            <OrderCard
+              key={order.id}
+              order={order}
+              color={color}
+              onAction={onAction}
+              className={glowMap[color]}
+            />
+          ))}
+        </AnimatePresence>
+      </div>
+    </div>
+  );
+}
+
+const OrderCard = forwardRef<HTMLDivElement, { order: Order; color: string; onAction: (order: Order) => void; className?: string }>(
+  ({ order, color, onAction, className }, ref) => {
+    const timeSince = Math.round((Date.now() - new Date(order.createdAt).getTime()) / 60000);
+    const isUrgent = timeSince > 15 && order.status !== 'READY';
+
+    const groupedItems = order.items?.reduce((acc, item) => {
+      const course = item.menuItem?.courseType || 'Other';
+      if (!acc[course]) acc[course] = [];
+      acc[course].push(item);
+      return acc;
+    }, {} as Record<string, OrderItem[]>) || {};
+
+    return (
+      <motion.div
+        ref={ref}
+        layout
+        initial={{ opacity: 0, y: 20 }}
+        animate={{ opacity: 1, y: 0 }}
+        exit={{ opacity: 0, x: 20 }}
+        className={cn(
+          "group relative bg-[#121214] border border-white/5 rounded-3xl p-5 hover:border-white/20 transition-all",
+          isUrgent ? 'border-red-500/50 animate-pulse ring-2 ring-red-500/20' : '',
+          className
+        )}
+      >
+        <div className="flex justify-between items-start mb-4">
+          <div>
+            <div className="flex items-center gap-2 mb-1">
+              <span className="text-[10px] font-black text-white/30 uppercase tracking-[0.2em]">Order Sequence</span>
+              <Badge variant="secondary" className="bg-white/5 text-white/60 border-none text-[8px] tracking-tighter">
+                {order.orderType}
+              </Badge>
+            </div>
+            <h3 className="text-xl font-black italic tracking-tighter">
+              #{order.id.slice(-6).toUpperCase()}
+            </h3>
+            <p className="text-xs font-bold text-white/40 mt-1">
+              TABLE <span className="text-white">{order.table?.tableNumber || 'N/A'}</span> • {order.customer?.fullName.split(' ')[0].toUpperCase()}
+            </p>
+          </div>
+          <div className="flex flex-col items-end gap-2">
+            <div className={cn(
+              "flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-[10px] font-black tracking-widest uppercase",
+              isUrgent ? "bg-red-500/10 text-red-500" : "bg-white/5 text-white/40"
+            )}>
+              <Timer className="w-3.5 h-3.5" />
+              {timeSince}M
+            </div>
+          </div>
+        </div>
+
+        {/* Grouped Items */}
+        <div className="space-y-4 mb-6">
+          {Object.entries(groupedItems).map(([course, items]) => (
+            <div key={course} className="space-y-2">
+              <div className="flex items-center gap-2 mb-2">
+                <span className="text-[9px] font-black uppercase tracking-[0.3em] text-white/20">
+                  {course}
+                </span>
+                <div className="h-px flex-1 bg-white/5" />
+              </div>
+              {items.map((item) => (
+                <div key={item.id} className="flex items-center justify-between group/item">
+                  <div className="flex items-center gap-3">
+                    <div className="w-8 h-8 rounded-xl bg-white/5 flex items-center justify-center text-xs font-black italic group-hover/item:bg-primary group-hover/item:text-white transition-colors">
+                      {item.quantity}
+                    </div>
+                    <span className="text-sm font-bold text-white/80 group-hover/item:text-white transition-colors">
+                      {item.menuItem?.name || 'Item'}
+                    </span>
+                  </div>
+                  {item.notes && (
+                    <Badge variant="warning" className="bg-amber-500/10 text-amber-500 text-[8px] py-0">NOTE</Badge>
+                  )}
+                </div>
+              ))}
+            </div>
+          ))}
+        </div>
+
+        {order.specialInstructions && (
+          <div className="bg-amber-500/10 text-amber-500 p-3 rounded-2xl text-[10px] font-bold mb-4 border border-amber-500/20">
+            <AlertTriangle className="w-3.5 h-3.5 inline mr-1.5 align-text-top" />
+            {order.specialInstructions}
+          </div>
+        )}
+
+        {/* Action Button */}
+        <Button
+          className={cn(
+            "w-full h-12 rounded-2xl font-black uppercase tracking-[0.2em] text-[10px] group/btn transition-all",
+            color === 'amber' ? "bg-white/5 hover:bg-amber-500 hover:text-white" :
+              color === 'primary' ? "bg-primary text-white shadow-lg shadow-primary/20" :
+                "bg-emerald-500 text-white shadow-lg shadow-emerald-500/20"
+          )}
+          onClick={() => onAction(order)}
+        >
+          <span className="flex items-center gap-2">
+            {order.status === 'PLACED' ? 'Confirm Sequence' :
+              order.status === 'CONFIRMED' ? 'Ignite Prep' :
+                order.status === 'PREPARING' ? 'Ready for Service' :
+                  'Finalize Order'}
+            <ChevronRight className="w-4 h-4 group-hover/btn:translate-x-1 transition-transform" />
+          </span>
+        </Button>
+      </motion.div>
+    );
+  }
+);

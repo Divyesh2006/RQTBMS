@@ -45,7 +45,9 @@ export const login = async (
   next: NextFunction
 ) => {
   try {
+    console.log('Login attempt:', req.body);
     const result = await authService.login(req.body);
+    console.log('Login success for:', result.user.email, 'Role:', result.user.role);
     res.json({
       success: true,
       message: 'Login successful',

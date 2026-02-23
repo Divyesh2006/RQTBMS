@@ -1,6 +1,6 @@
 import { Request, Response, NextFunction } from 'express';
 import jwt from 'jsonwebtoken';
-import { prisma } from '../index';
+import { prisma } from '../lib/prisma';
 import { AppError } from './errorHandler';
 import { UserRole } from '@prisma/client';
 
@@ -8,6 +8,9 @@ export interface JwtPayload {
   userId: string;
   email: string;
   role: UserRole;
+  jti?: string;
+  managedRestaurantId?: string | null;
+  kitchenRestaurantId?: string | null;
 }
 
 export interface AuthRequest extends Request {
@@ -35,14 +38,23 @@ export const authenticate = async (
     // Verify user still exists and is active
     const user = await prisma.user.findUnique({
       where: { id: decoded.userId },
-      select: { id: true, isActive: true },
+      select: {
+        id: true,
+        isActive: true,
+        managedRestaurantId: true,
+        kitchenRestaurantId: true
+      },
     });
 
     if (!user || !user.isActive) {
       throw new AppError('User not found or inactive', 401);
     }
 
-    req.user = decoded;
+    req.user = {
+      ...decoded,
+      managedRestaurantId: user.managedRestaurantId,
+      kitchenRestaurantId: user.kitchenRestaurantId
+    };
     next();
   } catch (error) {
     if (error instanceof AppError) {
@@ -78,7 +90,7 @@ export const authorizeRestaurantOwner = async (
     }
 
     const restaurantId = req.params.restaurantId || req.body.restaurantId;
-    
+
     if (!restaurantId) {
       return next(new AppError('Restaurant ID required', 400));
     }
@@ -92,8 +104,13 @@ export const authorizeRestaurantOwner = async (
       return next(new AppError('Restaurant not found', 404));
     }
 
-    // Allow if owner or admin
-    if (restaurant.ownerId !== req.user.userId && req.user.role !== 'ADMIN') {
+    // Allow if owner, admin, or associated staff
+    const isOwner = restaurant.ownerId === req.user.userId;
+    const isAdmin = req.user.role === 'ADMIN';
+    const isManager = req.user.managedRestaurantId === restaurantId;
+    const isKitchenStaff = req.user.kitchenRestaurantId === restaurantId;
+
+    if (!isOwner && !isAdmin && !isManager && !isKitchenStaff) {
       return next(new AppError('Not authorized to access this restaurant', 403));
     }
 

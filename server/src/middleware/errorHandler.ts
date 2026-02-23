@@ -13,12 +13,19 @@ export class AppError extends Error {
 }
 
 export const errorHandler = (
-  err: Error | AppError,
+  err: any,
   req: Request,
   res: Response,
   next: NextFunction
 ) => {
-  console.error('Error:', err);
+  console.error('Error Details:', {
+    name: err.name,
+    message: err.message,
+    stack: err.stack,
+    code: err.code,
+    meta: err.meta,
+    statusCode: (err as AppError).statusCode
+  });
 
   if (err instanceof AppError) {
     return res.status(err.statusCode).json({
@@ -32,6 +39,7 @@ export const errorHandler = (
     return res.status(400).json({
       success: false,
       message: 'Database operation failed',
+      code: err.code,
     });
   }
 
@@ -53,8 +61,8 @@ export const errorHandler = (
   // Default error
   return res.status(500).json({
     success: false,
-    message: process.env.NODE_ENV === 'production' 
-      ? 'Internal server error' 
+    message: process.env.NODE_ENV === 'production'
+      ? 'Internal server error'
       : err.message,
   });
 };

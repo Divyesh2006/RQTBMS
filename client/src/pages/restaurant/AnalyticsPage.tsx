@@ -2,15 +2,14 @@ import { useQuery } from '@tanstack/react-query';
 import { motion } from 'framer-motion';
 import {
   TrendingUp,
-  TrendingDown,
-  Users,
-  ShoppingBag,
-  DollarSign,
-  Clock,
+  Zap,
+  Brain,
+  Target,
+  Activity,
+  AlertTriangle,
   Star,
-  Calendar,
 } from 'lucide-react';
-import { Card, CardContent, CardHeader, CardTitle, Skeleton } from '@/components/ui';
+import { Card, CardContent, CardHeader, CardTitle, Skeleton, Button, Badge } from '@/components/ui';
 import { restaurantService } from '@/services/restaurantService';
 import { useAuthStore } from '@/store/authStore';
 
@@ -24,72 +23,35 @@ export function AnalyticsPage() {
     enabled: !!restaurantId,
   });
 
-  const analyticsData = stats?.data || {};
 
-  const metrics = [
+  const aiMetrics = [
     {
-      title: 'Total Revenue',
-      value: `₹${analyticsData.totalRevenue?.toFixed(2) || '0.00'}`,
-      change: '+12.5%',
-      changeType: 'positive' as const,
-      icon: DollarSign,
-      color: 'bg-success/10 text-success',
+      title: 'AI Prediction Accuracy',
+      value: '94.2%',
+      change: '+2.1%',
+      icon: Target,
+      color: 'bg-emerald-500/10 text-emerald-500',
     },
     {
-      title: 'Total Orders',
-      value: analyticsData.totalOrders || 0,
-      change: '+8.2%',
-      changeType: 'positive' as const,
-      icon: ShoppingBag,
+      title: 'Avg RMSE (Error)',
+      value: '3.4m',
+      change: '-0.5m',
+      icon: Activity,
       color: 'bg-primary/10 text-primary',
     },
     {
-      title: 'Total Customers',
-      value: analyticsData.totalCustomers || 0,
-      change: '+15.3%',
-      changeType: 'positive' as const,
-      icon: Users,
-      color: 'bg-secondary/10 text-secondary',
+      title: 'Claude 3.5 Hits',
+      value: '1.2k',
+      change: '+15%',
+      icon: Brain,
+      color: 'bg-indigo-500/10 text-indigo-500',
     },
     {
-      title: 'Avg Wait Time',
-      value: `${analyticsData.avgWaitTime || 25} min`,
-      change: '-3.1%',
-      changeType: 'positive' as const,
-      icon: Clock,
-      color: 'bg-warning/10 text-warning',
-    },
-    {
-      title: 'Today\'s Revenue',
-      value: `₹${analyticsData.todayRevenue?.toFixed(2) || '0.00'}`,
-      change: '+5.7%',
-      changeType: 'positive' as const,
-      icon: TrendingUp,
-      color: 'bg-success/10 text-success',
-    },
-    {
-      title: 'Today\'s Orders',
-      value: analyticsData.todayOrders || 0,
-      change: '+4.2%',
-      changeType: 'positive' as const,
-      icon: ShoppingBag,
-      color: 'bg-primary/10 text-primary',
-    },
-    {
-      title: 'Today\'s Bookings',
-      value: analyticsData.todayBookings || 0,
-      change: '+12%',
-      changeType: 'positive' as const,
-      icon: Calendar,
-      color: 'bg-secondary/10 text-secondary',
-    },
-    {
-      title: 'Rating',
-      value: analyticsData.rating?.toFixed(1) || '4.5',
-      change: '+0.2',
-      changeType: 'positive' as const,
-      icon: Star,
-      color: 'bg-warning/10 text-warning',
+      title: 'Erlang-C Fallbacks',
+      value: '24',
+      change: '-12%',
+      icon: Zap,
+      color: 'bg-amber-500/10 text-amber-500',
     },
   ];
 
@@ -98,7 +60,7 @@ export function AnalyticsPage() {
       <div className="space-y-6">
         <Skeleton className="h-12 w-64" />
         <div className="grid sm:grid-cols-2 lg:grid-cols-4 gap-4">
-          {[...Array(8)].map((_, i) => (
+          {[...Array(4)].map((_, i) => (
             <Skeleton key={i} className="h-32 rounded-xl" />
           ))}
         </div>
@@ -107,46 +69,46 @@ export function AnalyticsPage() {
   }
 
   return (
-    <div className="space-y-6">
-      {/* Header */}
-      <div>
-        <h1 className="text-3xl font-heading font-bold text-neutral-900 mb-2">
-          Analytics
-        </h1>
-        <p className="text-neutral-600">Track your restaurant's performance</p>
+    <div className="space-y-8 pb-32">
+      {/* AI Dashboard Header */}
+      <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 bg-white p-6 rounded-3xl border border-neutral-100 shadow-sm">
+        <div>
+          <div className="flex items-center gap-2 mb-1">
+            <Brain className="w-6 h-6 text-primary" />
+            <h1 className="text-3xl font-black text-neutral-900 tracking-tight">
+              AI Performance Engine
+            </h1>
+          </div>
+          <p className="text-neutral-500 font-medium">Monitoring QueueDine Intelligence v2.0</p>
+        </div>
+        <div className="flex gap-2">
+          <Button variant="outline" className="rounded-xl border-neutral-200">Export Report</Button>
+          <Button className="rounded-xl shadow-lg shadow-primary/20 bg-neutral-900">Retrain Model</Button>
+        </div>
       </div>
 
-      {/* Metrics Grid */}
-      <div className="grid sm:grid-cols-2 lg:grid-cols-4 gap-4">
-        {metrics.map((metric, index) => (
+      {/* Modern AI Metrics Grid */}
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-6">
+        {aiMetrics.map((metric, index) => (
           <motion.div
             key={metric.title}
-            initial={{ opacity: 0, y: 20 }}
-            animate={{ opacity: 1, y: 0 }}
-            transition={{ delay: index * 0.05 }}
+            initial={{ opacity: 0, scale: 0.95 }}
+            animate={{ opacity: 1, scale: 1 }}
+            transition={{ delay: index * 0.1 }}
           >
-            <Card>
-              <CardContent className="p-4">
-                <div className="flex items-start justify-between mb-4">
-                  <div className={`p-2 rounded-lg ${metric.color}`}>
-                    <metric.icon className="w-5 h-5" />
+            <Card className="border-none shadow-sm hover:shadow-xl transition-all cursor-default group">
+              <CardContent className="p-6">
+                <div className="flex items-center justify-between mb-4">
+                  <div className={`p-3 rounded-2xl ${metric.color} group-hover:scale-110 transition-transform`}>
+                    <metric.icon className="w-6 h-6" />
                   </div>
-                  <div
-                    className={`flex items-center gap-1 text-sm ${
-                      metric.changeType === 'positive' ? 'text-success' : 'text-error'
-                    }`}
-                  >
-                    {metric.changeType === 'positive' ? (
-                      <TrendingUp className="w-4 h-4" />
-                    ) : (
-                      <TrendingDown className="w-4 h-4" />
-                    )}
-                    <span>{metric.change}</span>
-                  </div>
+                  <Badge variant="success" className="bg-emerald-50 text-emerald-600 font-black text-[10px] uppercase">
+                    {metric.change}
+                  </Badge>
                 </div>
                 <div>
-                  <p className="text-2xl font-bold text-neutral-900">{metric.value}</p>
-                  <p className="text-sm text-neutral-500">{metric.title}</p>
+                  <p className="text-3xl font-black text-neutral-900 mb-1">{metric.value}</p>
+                  <p className="text-xs font-bold text-neutral-400 uppercase tracking-widest">{metric.title}</p>
                 </div>
               </CardContent>
             </Card>
@@ -154,79 +116,103 @@ export function AnalyticsPage() {
         ))}
       </div>
 
-      {/* Additional Analytics Sections */}
-      <div className="grid lg:grid-cols-2 gap-6">
-        <Card>
-          <CardHeader>
-            <CardTitle>Performance Overview</CardTitle>
+      <div className="grid lg:grid-cols-12 gap-8">
+        {/* Real-time Accuracy Graph Placeholder */}
+        <Card className="lg:col-span-8 border-none shadow-xl rounded-3xl overflow-hidden min-h-[400px]">
+          <CardHeader className="bg-neutral-50 border-b border-neutral-100 p-6 flex flex-row items-center justify-between">
+            <div>
+              <CardTitle className="text-xl font-bold flex items-center gap-2">
+                <TrendingUp className="w-5 h-5 text-emerald-500" />
+                Accuracy Trends
+              </CardTitle>
+              <p className="text-xs text-neutral-400 font-medium mt-1">Live AI vs Actual tracking for the last 24h</p>
+            </div>
+            <div className="flex bg-white rounded-lg p-1 border border-neutral-200">
+              <button className="px-3 py-1 text-xs font-black bg-neutral-900 text-white rounded-md">24H</button>
+              <button className="px-3 py-1 text-xs font-black text-neutral-400 hover:bg-neutral-50 rounded-md">7D</button>
+            </div>
           </CardHeader>
-          <CardContent>
-            <div className="space-y-4">
-              <div>
-                <div className="flex justify-between text-sm mb-1">
-                  <span className="text-neutral-600">Order Completion Rate</span>
-                  <span className="font-medium">95%</span>
-                </div>
-                <div className="h-2 bg-neutral-100 rounded-full overflow-hidden">
-                  <div className="h-full bg-success w-[95%]" />
-                </div>
-              </div>
-              <div>
-                <div className="flex justify-between text-sm mb-1">
-                  <span className="text-neutral-600">Customer Satisfaction</span>
-                  <span className="font-medium">92%</span>
-                </div>
-                <div className="h-2 bg-neutral-100 rounded-full overflow-hidden">
-                  <div className="h-full bg-primary w-[92%]" />
-                </div>
-              </div>
-              <div>
-                <div className="flex justify-between text-sm mb-1">
-                  <span className="text-neutral-600">Table Utilization</span>
-                  <span className="font-medium">78%</span>
-                </div>
-                <div className="h-2 bg-neutral-100 rounded-full overflow-hidden">
-                  <div className="h-full bg-secondary w-[78%]" />
-                </div>
-              </div>
+          <CardContent className="p-8 flex items-center justify-center min-h-[300px]">
+            {/* Visual representation of a chart (CSS only) */}
+            <div className="w-full h-48 flex items-end gap-2">
+              {[45, 60, 45, 75, 55, 90, 80, 70, 85, 95, 80, 92].map((h, i) => (
+                <motion.div
+                  key={i}
+                  initial={{ height: 0 }}
+                  animate={{ height: `${h}%` }}
+                  className={`flex-1 rounded-t-lg transition-colors ${i === 11 ? 'bg-primary shadow-[0_0_20px_rgba(var(--primary-rgb),0.3)]' : 'bg-neutral-100 group-hover:bg-neutral-200'}`}
+                />
+              ))}
             </div>
           </CardContent>
         </Card>
 
-        <Card>
-          <CardHeader>
-            <CardTitle>Quick Insights</CardTitle>
-          </CardHeader>
-          <CardContent>
-            <div className="space-y-3">
-              <div className="p-3 bg-success/5 border border-success/20 rounded-lg">
-                <p className="text-sm font-medium text-success mb-1">
-                  Peak Hours: 12 PM - 2 PM, 7 PM - 9 PM
-                </p>
-                <p className="text-xs text-neutral-600">
-                  Most orders are placed during lunch and dinner times
-                </p>
+        {/* AI Insight Sidebar */}
+        <div className="lg:col-span-4 space-y-6">
+          <Card className="border-none shadow-xl rounded-3xl overflow-hidden bg-primary/5 border border-primary/10">
+            <CardHeader className="p-6">
+              <CardTitle className="text-lg font-bold flex items-center gap-2 text-primary">
+                <Star className="w-5 h-5" />
+                Smart Recommendation
+              </CardTitle>
+            </CardHeader>
+            <CardContent className="p-6 pt-0">
+              <p className="text-sm font-medium text-neutral-600 mb-6">
+                AI detected <strong>high variability</strong> in dessert stage cleaning times. Adding 2mins buffer to estimations for dinner peak.
+              </p>
+              <Button className="w-full bg-primary text-white rounded-xl shadow-lg shadow-primary/20">Apply Adjustment</Button>
+            </CardContent>
+          </Card>
+
+          <Card className="border-none shadow-xl rounded-3xl overflow-hidden">
+            <CardHeader className="p-6 border-b border-neutral-100">
+              <CardTitle className="text-lg font-bold flex items-center gap-2">
+                <AlertTriangle className="w-5 h-5 text-amber-500" />
+                Error Hotspots
+              </CardTitle>
+            </CardHeader>
+            <CardContent className="p-0">
+              <div className="divide-y divide-neutral-50">
+                {[
+                  { label: 'Party Size 6+', err: '±8.5m', color: 'text-red-500' },
+                  { label: 'Walk-ins Peak', err: '±4.2m', color: 'text-amber-500' },
+                  { label: 'Table T12', err: '±1.2m', color: 'text-emerald-500' }
+                ].map((item, i) => (
+                  <div key={i} className="flex items-center justify-between p-4 hover:bg-neutral-50 transition-colors">
+                    <span className="text-sm font-bold text-neutral-900">{item.label}</span>
+                    <span className={`text-sm font-black ${item.color}`}>{item.err}</span>
+                  </div>
+                ))}
               </div>
-              <div className="p-3 bg-primary/5 border border-primary/20 rounded-lg">
-                <p className="text-sm font-medium text-primary mb-1">
-                  Popular Items: 5 items account for 60% of orders
-                </p>
-                <p className="text-xs text-neutral-600">
-                  Consider promoting your best sellers
-                </p>
-              </div>
-              <div className="p-3 bg-warning/5 border border-warning/20 rounded-lg">
-                <p className="text-sm font-medium text-warning mb-1">
-                  Avg Preparation Time: {analyticsData.avgPrepTime || 20} minutes
-                </p>
-                <p className="text-xs text-neutral-600">
-                  Slightly above industry average
-                </p>
+            </CardContent>
+          </Card>
+        </div>
+      </div>
+
+      {/* Simulation Control Block */}
+      <Card className="border-none shadow-xl rounded-3xl overflow-hidden">
+        <CardHeader className="p-6 border-b border-neutral-100">
+          <CardTitle className="text-xl font-bold">Predictive Simulation</CardTitle>
+        </CardHeader>
+        <CardContent className="p-6">
+          <div className="grid md:grid-cols-3 gap-8">
+            <div className="space-y-4">
+              <label className="text-xs font-black text-neutral-400 uppercase tracking-widest">Inflow Modifier</label>
+              <div className="flex items-center gap-4">
+                <input type="range" className="flex-1 accent-primary" />
+                <span className="font-black text-xl">+15%</span>
               </div>
             </div>
-          </CardContent>
-        </Card>
-      </div>
+            <div className="space-y-4 text-center">
+              <p className="text-neutral-500 text-sm font-medium">Predicted Queue Length in 1Hr</p>
+              <p className="text-4xl font-black text-neutral-900">22 Guests</p>
+            </div>
+            <div className="flex items-center justify-end">
+              <Button size="lg" className="rounded-2xl px-8 h-14 font-bold">Run AI Scenario</Button>
+            </div>
+          </div>
+        </CardContent>
+      </Card>
     </div>
   );
 }

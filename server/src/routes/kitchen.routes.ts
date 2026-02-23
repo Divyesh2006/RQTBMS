@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import { authenticate, authorize, AuthRequest } from '../middleware/auth';
-import { prisma, io } from '../index';
+import { prisma } from '../lib/prisma';
+import { getIO } from '../lib/socket';
 import { OrderStatus } from '@prisma/client';
 import { emitToUser, emitToRestaurantManagement } from '../socket';
 import { Response, NextFunction } from 'express';
@@ -76,7 +77,7 @@ router.put('/orders/:orderId/preparing', async (req: AuthRequest, res: Response,
     });
 
     // Notify customer
-    emitToUser(io, order.customerId, 'order-status-updated', {
+    emitToUser(getIO(), order.customerId, 'order-status-updated', {
       orderId,
       orderNumber: order.orderNumber,
       status: OrderStatus.PREPARING,
@@ -84,7 +85,7 @@ router.put('/orders/:orderId/preparing', async (req: AuthRequest, res: Response,
     });
 
     // Update restaurant dashboard
-    emitToRestaurantManagement(io, order.restaurantId, 'order-status-updated', {
+    emitToRestaurantManagement(getIO(), order.restaurantId, 'order-status-updated', {
       orderId,
       status: OrderStatus.PREPARING,
     });
@@ -112,7 +113,7 @@ router.put('/orders/:orderId/ready', async (req: AuthRequest, res: Response, nex
     });
 
     // Notify customer
-    emitToUser(io, order.customerId, 'order-status-updated', {
+    emitToUser(getIO(), order.customerId, 'order-status-updated', {
       orderId,
       orderNumber: order.orderNumber,
       status: OrderStatus.READY,
@@ -120,7 +121,7 @@ router.put('/orders/:orderId/ready', async (req: AuthRequest, res: Response, nex
     });
 
     // Alert restaurant manager
-    emitToRestaurantManagement(io, order.restaurantId, 'order-ready', {
+    emitToRestaurantManagement(getIO(), order.restaurantId, 'order-ready', {
       orderId,
       orderNumber: order.orderNumber,
       tableNumber: order.table?.tableNumber,

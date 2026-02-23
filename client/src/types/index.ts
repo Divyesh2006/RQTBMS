@@ -76,17 +76,23 @@ export interface Restaurant {
   phone: string;
   email?: string;
   coverImage?: string;
+  imageUrl?: string; // Frontend-friendly field mapped from coverImage
   images?: string[];
   openingHours: Record<string, { open: string; close: string }>;
+  openTime?: string; // Simple time string for display
+  closeTime?: string; // Simple time string for display
+  isOpen?: boolean; // Current open/closed status
   rating: number;
   totalReviews: number;
-  avgWaitTime?: number;
+  avgWaitTime?: number; // Deprecated, use averageWaitTime
+  averageWaitTime?: number; // Average wait time in minutes
   priceRange?: number;
   isApproved: boolean;
   isActive: boolean;
   tables?: Table[];
   menuCategories?: MenuCategory[];
-  queueLength?: number;
+  queueLength?: number; // Total queue length
+  queueCount?: number; // Number of people waiting in queue
   estimatedWaitTime?: number;
   distance?: number;
 }
@@ -100,14 +106,18 @@ export interface Table {
   positionY?: number;
   tableType: TableType;
   status: TableStatus;
+  section?: string;
+  number?: string; // Legacy/Helper for templates
   currentCustomerId?: string;
   currentCustomer?: {
     id: string;
     fullName: string;
     phone?: string;
   };
-  seatedAt?: string;
+  aiCurrentStage?: string;
   estimatedFreeAt?: string;
+  seatedAt?: string;
+  notes?: string;
 }
 
 export interface CreateTableInput {
@@ -168,7 +178,15 @@ export interface QueueEntry {
   queuePosition: number;
   status: QueueStatus;
   estimatedWaitTime?: number;
+  erlang_c_estimate_mins?: number;
+  aiConfidence?: string;
+  aiLikelyTable?: string;
+  has_accessibility_needs?: boolean;
+  is_vip?: boolean;
+  join_channel?: string;
+  fairnessScore?: number;
   specialRequests?: string;
+  arrivalDeadlineAt?: string;
   joinedAt: string;
   calledAt?: string;
   seatedAt?: string;
@@ -176,14 +194,30 @@ export interface QueueEntry {
   restaurant?: {
     name: string;
     phone: string;
+    address?: string;
+    averageWaitTime?: number;
     avgWaitTime?: number;
+  };
+  user?: {
+    id: string;
+    fullName: string;
+    name?: string;
+    phone?: string;
   };
   customer?: {
     id: string;
     fullName: string;
     phone?: string;
   };
+  table?: {
+    id: string;
+    tableNumber: string;
+    number?: string;
+  };
+  guestName?: string;
+  guestPhone?: string;
   currentPosition?: number;
+  position?: number;
 }
 
 export interface JoinQueueInput {
@@ -290,6 +324,7 @@ export interface OrderItem {
     imageUrl?: string;
     preparationTime?: number;
     dietaryTags?: string[];
+    courseType?: string;
   };
 }
 

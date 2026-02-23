@@ -1,0 +1,25 @@
+config:
+  target: "http://localhost:3001"
+  phases:
+    - duration: 60
+      arrivalRate: 5
+      name: Warm up phase
+    - duration: 120
+      arrivalRate: 10
+      rampTo: 50
+      name: Ramp up phase
+    - duration: 300
+      arrivalRate: 50
+      name: Sustained load phase
+  defaults:
+    headers:
+      Content-Type: "application/json"
+
+scenarios:
+  - name: "Customer joins queue"
+    flow:
+      - post:
+          url: "/api/customer/queue/join"
+          json:
+            restaurantId: "demo-id"
+            partySize: 2

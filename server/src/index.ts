@@ -4,6 +4,9 @@ import http from 'http';
 import { Server } from 'socket.io';
 import dotenv from 'dotenv';
 import { PrismaClient } from '@prisma/client';
+import helmet from 'helmet';
+import hpp from 'hpp';
+import rateLimit from 'express-rate-limit';
 
 // Load environment variables
 dotenv.config();
@@ -14,37 +17,64 @@ import customerRoutes from './routes/customer.routes';
 import restaurantRoutes from './routes/restaurant.routes';
 import kitchenRoutes from './routes/kitchen.routes';
 import adminRoutes from './routes/admin.routes';
+import aiRoutes from './routes/ai.routes';
 
 // Import middleware
 import { errorHandler } from './middleware/errorHandler';
 import { setupSocketHandlers } from './socket';
+import { setIO } from './lib/socket';
 
 // Initialize Prisma
-export const prisma = new PrismaClient();
+import { prisma } from './lib/prisma';
 
 // Create Express app
 const app = express();
 const server = http.createServer(app);
 
+const corsOrigin = process.env.CORS_ORIGIN
+  ? process.env.CORS_ORIGIN.split(',')
+  : 'http://localhost:5173';
+
 // Initialize Socket.IO
 const io = new Server(server, {
   cors: {
-    origin: process.env.CORS_ORIGIN || 'http://localhost:5173',
+    origin: corsOrigin,
     methods: ['GET', 'POST', 'PUT', 'DELETE', 'PATCH'],
     credentials: true,
   },
 });
 
-// Export io for use in other modules
-export { io };
+setIO(io);
 
 // Middleware
 app.use(cors({
-  origin: process.env.CORS_ORIGIN || 'http://localhost:5173',
+  origin: corsOrigin,
   credentials: true,
 }));
-app.use(express.json());
-app.use(express.urlencoded({ extended: true }));
+app.use(express.json({ limit: '10kb' })); // Limit body size
+app.use(express.urlencoded({ extended: true, limit: '10kb' }));
+
+// Security Middleware
+app.use(helmet()); // Secure HTTP headers
+app.use(hpp()); // Prevent HTTP Parameter Pollution
+
+// Rate Limiting
+const generalLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000, // 15 minutes
+  max: 1000, // Increased limit for development polling
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: 'Too many requests from this IP, please try again after 15 minutes',
+});
+
+const authLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  max: 20,
+  message: 'Too many login attempts, please try again after 15 minutes',
+});
+
+app.use('/api/', generalLimiter);
+app.use('/api/auth/login', authLimiter);
 
 // Health check
 app.get('/health', (req, res) => {
@@ -57,12 +87,17 @@ app.use('/api/customer', customerRoutes);
 app.use('/api/restaurant', restaurantRoutes);
 app.use('/api/kitchen', kitchenRoutes);
 app.use('/api/admin', adminRoutes);
+app.use('/api/restaurant', aiRoutes); // Hooked into restaurant namespace or could be /api/ai
 
 // Error handling
 app.use(errorHandler);
 
 // Setup WebSocket handlers
 setupSocketHandlers(io);
+
+// Start AI Queue Worker
+import { startQueueAIWorker } from './workers/queue-ai.worker';
+startQueueAIWorker(io);
 
 // Start server
 const PORT = process.env.PORT || 5000;

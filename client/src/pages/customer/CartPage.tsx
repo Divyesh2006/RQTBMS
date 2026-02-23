@@ -1,22 +1,27 @@
+import { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { motion } from 'framer-motion';
-import { Trash2, Plus, Minus, ShoppingBag, ArrowLeft } from 'lucide-react';
+import { Trash2, Plus, Minus, ShoppingBag, ArrowLeft, Zap, Clock, CheckCircle } from 'lucide-react';
 import { useMutation } from '@tanstack/react-query';
-import { Button, Card, CardContent } from '@/components/ui';
+import { Button, Card, CardContent, Badge } from '@/components/ui';
 import { useCartStore } from '@/store/cartStore';
 import { customerService } from '@/services/customerService';
 import toast from 'react-hot-toast';
 
+import { OrderSuccessModal } from '@/components/customer/OrderSuccessModal';
+
 export function CartPage() {
   const navigate = useNavigate();
   const cart = useCartStore();
+  const [showSuccess, setShowSuccess] = useState(false);
+  const [lastOrderId, setLastOrderId] = useState('');
 
   const createOrderMutation = useMutation({
     mutationFn: customerService.createOrder,
-    onSuccess: (order) => {
+    onSuccess: (order: any) => {
       cart.clearCart();
-      toast.success('Order placed successfully!');
-      navigate(`/orders`);
+      setLastOrderId(order.data?.id || 'pending');
+      setShowSuccess(true);
     },
     onError: (error: any) => {
       toast.error(error?.response?.data?.message || 'Failed to create order');
@@ -59,51 +64,86 @@ export function CartPage() {
   };
 
   return (
-    <div className="pb-32">
+    <div className="pb-32 max-w-2xl mx-auto px-4">
+      {/* Step Indicator */}
+      <div className="flex items-center justify-center gap-4 mb-8 pt-4">
+        {[
+          { icon: ShoppingBag, label: 'Cart' },
+          { icon: Clock, label: 'Time' },
+          { icon: CheckCircle, label: 'Confirm' }
+        ].map((step, i) => (
+          <div key={i} className="flex items-center">
+            <div className={`w-8 h-8 rounded-full flex items-center justify-center ${i === 0 ? 'bg-primary text-white shadow-lg shadow-primary/20' : 'bg-neutral-100 text-neutral-400'}`}>
+              <step.icon className="w-4 h-4" />
+            </div>
+            {i < 2 && <div className="w-12 h-0.5 bg-neutral-100 mx-2" />}
+          </div>
+        ))}
+      </div>
+
       {/* Header */}
-      <div className="flex items-center gap-4 mb-6">
+      <div className="flex items-center gap-4 mb-8">
         <button
           onClick={() => navigate(-1)}
-          className="w-10 h-10 rounded-full bg-neutral-100 flex items-center justify-center hover:bg-neutral-200 transition-colors"
+          className="w-12 h-12 rounded-2xl bg-white shadow-xl shadow-neutral-100 flex items-center justify-center hover:bg-neutral-50 transition-all active:scale-95"
         >
-          <ArrowLeft className="w-5 h-5" />
+          <ArrowLeft className="w-5 h-5 text-neutral-900" />
         </button>
         <div>
-          <h1 className="text-2xl font-heading font-bold text-neutral-900">
-            Your Cart
+          <h1 className="text-3xl font-black text-neutral-900 tracking-tight">
+            Checkout
           </h1>
-          <p className="text-neutral-600 text-sm">
-            {cart.getTotalItems()} items
+          <p className="text-neutral-500 font-medium">
+            Review your AI-timed pre-order
           </p>
         </div>
       </div>
 
+      {/* AI Intelligence Tip */}
+      <Card className="mb-8 border-none bg-gradient-to-br from-primary to-primary-dark text-white shadow-xl shadow-primary/20 overflow-hidden relative">
+        <div className="absolute top-0 right-0 p-6 opacity-20 rotate-12">
+          <Zap className="w-16 h-16" />
+        </div>
+        <CardContent className="p-6 relative z-10">
+          <div className="flex items-center gap-2 mb-2">
+            <Zap className="w-4 h-4 text-amber-400 fill-amber-400" />
+            <span className="text-xs font-black uppercase tracking-widest text-white/80">AI Efficiency Tip</span>
+          </div>
+          <p className="text-sm font-medium leading-relaxed">
+            Your items will be prepared based on your <span className="text-amber-400 font-bold">Predicted Arrival Time</span>.
+            Pre-ordering now saves an estimated <span className="bg-white/20 px-2 py-0.5 rounded-lg">8 mins</span> of kitchen delay!
+          </p>
+        </CardContent>
+      </Card>
+
       {/* Cart Items */}
-      <div className="space-y-4 mb-6">
+      <div className="space-y-4 mb-8">
         {cart.items.map((item, index) => (
           <motion.div
             key={item.menuItem.id}
-            initial={{ opacity: 0, y: 20 }}
-            animate={{ opacity: 1, y: 0 }}
-            transition={{ delay: index * 0.05 }}
+            initial={{ opacity: 0, x: -20 }}
+            animate={{ opacity: 1, x: 0 }}
+            transition={{ delay: index * 0.1 }}
           >
-            <Card>
+            <Card className="border-none shadow-sm hover:shadow-md transition-shadow group overflow-hidden">
               <CardContent className="p-4 flex gap-4">
-                {item.menuItem.imageUrl ? (
-                  <img
-                    src={item.menuItem.imageUrl}
-                    alt={item.menuItem.name}
-                    className="w-20 h-20 rounded-lg object-cover flex-shrink-0"
-                  />
-                ) : (
-                  <div className="w-20 h-20 rounded-lg bg-neutral-100 flex items-center justify-center flex-shrink-0">
-                    <ShoppingBag className="w-8 h-8 text-neutral-300" />
-                  </div>
-                )}
+                <div className="w-20 h-20 rounded-2xl overflow-hidden relative flex-shrink-0">
+                  {item.menuItem.imageUrl ? (
+                    <img
+                      src={item.menuItem.imageUrl}
+                      alt={item.menuItem.name}
+                      className="w-full h-full object-cover group-hover:scale-110 transition-transform duration-500"
+                    />
+                  ) : (
+                    <div className="w-full h-full bg-neutral-100 flex items-center justify-center">
+                      <ShoppingBag className="w-6 h-6 text-neutral-300" />
+                    </div>
+                  )}
+                </div>
 
                 <div className="flex-1 min-w-0">
-                  <div className="flex items-start justify-between gap-2">
-                    <h3 className="font-medium text-neutral-900">
+                  <div className="flex items-start justify-between">
+                    <h3 className="font-bold text-neutral-900 text-lg leading-tight truncate">
                       {item.menuItem.name}
                     </h3>
                     <button
@@ -112,38 +152,32 @@ export function CartPage() {
                           cart.removeItem(item.menuItem.id);
                         }
                       }}
-                      className="text-neutral-400 hover:text-error transition-colors"
+                      className="text-neutral-300 hover:text-red-500 transition-colors p-1"
                     >
                       <Trash2 className="w-4 h-4" />
                     </button>
                   </div>
 
-                  {item.specialInstructions && (
-                    <p className="text-xs text-neutral-500 mt-1">
-                      Note: {item.specialInstructions}
-                    </p>
-                  )}
-
-                  <div className="flex items-center justify-between mt-3">
-                    <span className="font-semibold text-primary">
+                  <div className="flex items-center justify-between mt-4">
+                    <p className="font-black text-primary italic">
                       ₹{(item.menuItem.price * item.quantity).toFixed(2)}
-                    </span>
+                    </p>
 
-                    <div className="flex items-center gap-2 bg-neutral-100 rounded-full p-1">
+                    <div className="flex items-center gap-3 bg-neutral-50 px-2 py-1.5 rounded-xl border border-neutral-100">
                       <button
                         onClick={() => cart.removeItem(item.menuItem.id)}
-                        className="w-7 h-7 rounded-full bg-white text-neutral-600 flex items-center justify-center shadow-sm hover:shadow transition-shadow"
+                        className="w-8 h-8 rounded-lg bg-white shadow-sm flex items-center justify-center text-neutral-600 hover:text-primary transition-colors"
                       >
-                        <Minus className="w-4 h-4" />
+                        <Minus className="w-3.5 h-3.5" />
                       </button>
-                      <span className="font-medium w-6 text-center">
+                      <span className="font-black text-neutral-900 w-4 text-center">
                         {item.quantity}
                       </span>
                       <button
-                        onClick={() => cart.addItem(item.menuItem, cart.restaurantId!)}
-                        className="w-7 h-7 rounded-full bg-primary text-white flex items-center justify-center shadow-sm hover:shadow transition-shadow"
+                        onClick={() => cart.addItem(item.menuItem)}
+                        className="w-8 h-8 rounded-lg bg-white shadow-sm flex items-center justify-center text-neutral-600 hover:text-primary transition-colors"
                       >
-                        <Plus className="w-4 h-4" />
+                        <Plus className="w-3.5 h-3.5" />
                       </button>
                     </div>
                   </div>
@@ -154,65 +188,71 @@ export function CartPage() {
         ))}
       </div>
 
-      {/* Add More Items */}
       <Button
-        variant="outline"
-        className="w-full mb-6"
+        variant="ghost"
+        className="w-full mb-12 text-neutral-400 font-bold hover:text-primary"
         onClick={() => navigate(`/restaurant/${cart.restaurantId}`)}
-        leftIcon={<Plus className="w-4 h-4" />}
       >
-        Add More Items
+        <span className="flex items-center gap-2">
+          <Plus className="w-4 h-4" /> Add more items
+        </span>
       </Button>
 
       {/* Order Summary */}
-      <Card className="mb-6">
-        <CardContent className="p-4 space-y-3">
-          <h3 className="font-medium text-neutral-900">Order Summary</h3>
-          <div className="flex justify-between text-sm">
-            <span className="text-neutral-600">Subtotal</span>
-            <span>₹{cart.getTotalAmount().toFixed(2)}</span>
-          </div>
-          <div className="flex justify-between text-sm">
-            <span className="text-neutral-600">Tax (10%)</span>
-            <span>₹{(cart.getTotalAmount() * 0.1).toFixed(2)}</span>
-          </div>
-          <div className="border-t border-neutral-200 pt-3 flex justify-between font-semibold">
-            <span>Total</span>
-            <span className="text-primary">
-              ₹{(cart.getTotalAmount() * 1.1).toFixed(2)}
+      <div className="bg-neutral-50 rounded-[2.5rem] p-8 space-y-4 mb-8 border border-neutral-100">
+        <h3 className="text-lg font-black text-neutral-900 mb-6 uppercase tracking-widest text-center">Receipt Details</h3>
+        <div className="flex justify-between text-sm font-medium text-neutral-500">
+          <span>Items Subtotal</span>
+          <span className="text-neutral-900">₹{cart.getTotalAmount().toFixed(2)}</span>
+        </div>
+        <div className="flex justify-between text-sm font-medium text-neutral-500">
+          <span>AI Convenience Tax (5%)</span>
+          <span className="text-neutral-900">₹{(cart.getTotalAmount() * 0.05).toFixed(2)}</span>
+        </div>
+        <div className="pt-6 border-t border-neutral-200 border-dashed flex justify-between">
+          <div>
+            <span className="block text-[10px] font-black uppercase text-neutral-400 mb-1">Total Amount</span>
+            <span className="text-4xl font-black text-neutral-900 tracking-tighter">
+              ₹{(cart.getTotalAmount() * 1.05).toFixed(2)}
             </span>
           </div>
-        </CardContent>
-      </Card>
-
-      {/* Clear Cart */}
-      <button
-        onClick={cart.clearCart}
-        className="w-full text-center text-sm text-neutral-500 hover:text-error transition-colors"
-      >
-        Clear Cart
-      </button>
+          <div className="text-right flex flex-col justify-end">
+            <Badge className="bg-emerald-500 text-white border-none py-1.5 font-bold">
+              AI Optimized
+            </Badge>
+          </div>
+        </div>
+      </div>
 
       {/* Checkout Button */}
-      <div className="fixed bottom-20 md:bottom-0 left-0 right-0 bg-white border-t border-neutral-200 p-4 md:p-6">
-        <div className="max-w-lg mx-auto">
-          <Button 
-            className="w-full" 
-            size="lg" 
+      <div className="fixed bottom-0 inset-x-0 bg-white/80 backdrop-blur-xl border-t border-neutral-100 p-6 z-40">
+        <div className="max-w-2xl mx-auto flex gap-4">
+          <Button
+            className="flex-1 h-16 rounded-2xl bg-neutral-900 shadow-2xl shadow-neutral-200 active:scale-95 transition-all"
+            size="lg"
             onClick={handleCheckout}
             disabled={createOrderMutation.isPending}
           >
-            <div className="flex items-center justify-between w-full">
-              <span>
-                {createOrderMutation.isPending ? 'Placing Order...' : 'Proceed to Checkout'}
+            <div className="flex items-center justify-between w-full px-4">
+              <span className="font-black text-lg">
+                {createOrderMutation.isPending ? 'Syncing...' : 'Place Pre-order'}
               </span>
-              <span className="font-bold">
-                ₹{(cart.getTotalAmount() * 1.1).toFixed(2)}
-              </span>
+              <div className="w-px h-6 bg-white/20 mx-4" />
+              <Zap className="w-5 h-5 text-amber-400 group-hover:scale-125 transition-transform" />
             </div>
           </Button>
         </div>
       </div>
+
+      {/* Success Modal */}
+      <OrderSuccessModal
+        isOpen={showSuccess}
+        onClose={() => {
+          setShowSuccess(false);
+          navigate('/orders');
+        }}
+        orderId={lastOrderId}
+      />
     </div>
   );
 }

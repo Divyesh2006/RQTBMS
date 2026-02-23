@@ -1,8 +1,10 @@
-import { prisma, io } from '../index';
+import { prisma } from '../lib/prisma';
+import { getIO } from '../lib/socket';
 import { AppError } from '../middleware/errorHandler';
 import { BookingStatus, QueueStatus, OrderType, OrderStatus } from '@prisma/client';
 import { emitToRestaurantManagement, emitToUser, emitToRestaurant } from '../socket';
 import { v4 as uuidv4 } from 'uuid';
+import { calculateEstimatedWaitTime } from './waittime.ai.service';
 
 // Get nearby restaurants (or all if no location provided)
 export const getNearbyRestaurants = async (
@@ -38,6 +40,9 @@ export const getNearbyRestaurants = async (
       averageWaitTime: true,
       priceRange: true,
       openingHours: true,
+      openTime: true,
+      closeTime: true,
+      isOpen: true,
       _count: {
         select: {
           queue: {
@@ -48,10 +53,17 @@ export const getNearbyRestaurants = async (
     },
   });
 
+  // Map restaurants to include imageUrl and queueCount
+  const mapRestaurant = (r: any) => ({
+    ...r,
+    imageUrl: r.coverImage,
+    queueCount: r._count.queue,
+  });
+
   // If no location provided, return all restaurants sorted by rating
   if (latitude === undefined || longitude === undefined || (latitude === 0 && longitude === 0)) {
-    const allRestaurants = restaurants.map((r: any) => ({ ...r, distance: null }));
-    
+    const allRestaurants = restaurants.map((r: any) => ({ ...mapRestaurant(r), distance: null }));
+
     if (filters?.sortBy === 'rating') {
       allRestaurants.sort((a: any, b: any) => b.rating - a.rating);
     } else if (filters?.sortBy === 'waitTime') {
@@ -60,7 +72,7 @@ export const getNearbyRestaurants = async (
       // Default: sort by rating when no location
       allRestaurants.sort((a: any, b: any) => b.rating - a.rating);
     }
-    
+
     return allRestaurants;
   }
 
@@ -74,7 +86,7 @@ export const getNearbyRestaurants = async (
         restaurant.latitude!,
         restaurant.longitude!
       );
-      return { ...restaurant, distance: Math.round(distance * 10) / 10 };
+      return { ...mapRestaurant(restaurant), distance: Math.round(distance * 10) / 10 };
     })
     .filter((r: any) => r.distance <= radius);
 
@@ -106,9 +118,9 @@ const calculateDistance = (
   const a =
     Math.sin(dLat / 2) * Math.sin(dLat / 2) +
     Math.cos(toRad(lat1)) *
-      Math.cos(toRad(lat2)) *
-      Math.sin(dLon / 2) *
-      Math.sin(dLon / 2);
+    Math.cos(toRad(lat2)) *
+    Math.sin(dLon / 2) *
+    Math.sin(dLon / 2);
   const c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
   return R * c;
 };
@@ -118,7 +130,7 @@ const toRad = (deg: number) => deg * (Math.PI / 180);
 // Get restaurant details
 export const getRestaurantDetails = async (restaurantId: string) => {
   const restaurant = await prisma.restaurant.findUnique({
-    where: { id: restaurantId, isApproved: true, isActive: true },
+    where: { id: restaurantId },
     include: {
       tables: {
         select: {
@@ -159,7 +171,7 @@ export const getRestaurantDetails = async (restaurantId: string) => {
     },
   });
 
-  if (!restaurant) {
+  if (!restaurant || !restaurant.isApproved || !restaurant.isActive) {
     throw new AppError('Restaurant not found', 404);
   }
 
@@ -169,6 +181,8 @@ export const getRestaurantDetails = async (restaurantId: string) => {
 
   return {
     ...restaurant,
+    imageUrl: restaurant.coverImage,
+    queueCount: queueLength,
     queueLength,
     estimatedWaitTime,
   };
@@ -211,7 +225,7 @@ export const getRestaurantMenu = async (restaurantId: string) => {
   return categories;
 };
 
-// Join queue
+// Join queue with AI-powered wait time estimation
 export const joinQueue = async (
   customerId: string,
   restaurantId: string,
@@ -239,13 +253,36 @@ export const joinQueue = async (
 
   const queuePosition = (lastInQueue?.queuePosition || 0) + 1;
 
-  // Get restaurant's average wait time
-  const restaurant = await prisma.restaurant.findUnique({
-    where: { id: restaurantId },
-    select: { averageWaitTime: true },
+  // Get restaurant state for AI estimation
+  const [totalTables, availableTables, currentQueueLength] = await Promise.all([
+    prisma.table.count({ where: { restaurantId } }),
+    prisma.table.count({
+      where: {
+        restaurantId,
+        status: { in: ['AVAILABLE'] }
+      }
+    }),
+    prisma.queue.count({
+      where: {
+        restaurantId,
+        status: QueueStatus.WAITING
+      }
+    }),
+  ]);
+
+  // Calculate AI-powered estimated wait time
+  const estimatedWaitTime = await calculateEstimatedWaitTime({
+    restaurantId,
+    partySize,
+    currentQueueLength,
+    availableTables,
+    totalTables,
   });
 
-  const estimatedWaitTime = queuePosition * (restaurant?.averageWaitTime || 15);
+  console.log(
+    `🤖 AI Estimated wait time for ${partySize} people: ${estimatedWaitTime} minutes ` +
+    `(Queue: ${currentQueueLength}, Available tables: ${availableTables}/${totalTables})`
+  );
 
   // Create queue entry
   const queueEntry = await prisma.queue.create({
@@ -268,14 +305,12 @@ export const joinQueue = async (
   });
 
   // Emit real-time event to restaurant management
-  emitToRestaurantManagement(io, restaurantId, 'new-queue-entry', {
-    id: queueEntry.id,
+  await emitToRestaurantManagement(getIO(), restaurantId, 'queue:updated', {
+    action: 'new-entry',
+    queueId: queueEntry.id,
     customerName: queueEntry.customer.fullName,
-    customerPhone: queueEntry.customer.phone,
     partySize,
     queuePosition,
-    estimatedWaitTime,
-    joinedAt: queueEntry.joinedAt,
   });
 
   return queueEntry;
@@ -390,12 +425,12 @@ export const leaveQueue = async (queueId: string, customerId: string) => {
   });
 
   // Emit to restaurant and other customers in queue
-  emitToRestaurantManagement(io, queueEntry.restaurantId, 'queue-updated', {
+  await emitToRestaurantManagement(getIO(), queueEntry.restaurantId, 'queue:updated', {
     action: 'customer-left',
     queueId,
   });
 
-  emitToRestaurant(io, queueEntry.restaurantId, 'queue-position-updated', {
+  emitToRestaurant(getIO(), queueEntry.restaurantId, 'queue:updated', {
     restaurantId: queueEntry.restaurantId,
   });
 };
@@ -412,11 +447,47 @@ export const createBooking = async (
 ) => {
   // Check restaurant exists
   const restaurant = await prisma.restaurant.findUnique({
-    where: { id: restaurantId, isApproved: true, isActive: true },
+    where: { id: restaurantId },
   });
 
-  if (!restaurant) {
+  if (!restaurant || !restaurant.isApproved || !restaurant.isActive) {
     throw new AppError('Restaurant not found', 404);
+  }
+
+  // Validate booking date (within 7 days only)
+  const bDate = new Date(bookingDate);
+  const today = new Date();
+  today.setHours(0, 0, 0, 0);
+
+  const sevenDaysFromNow = new Date(today);
+  sevenDaysFromNow.setDate(today.getDate() + 7);
+
+  if (bDate < today || bDate > sevenDaysFromNow) {
+    throw new AppError('Bookings are only allowed within a 7-day window', 400);
+  }
+
+  // Validate working hours
+  if (restaurant.openTime && restaurant.closeTime) {
+    const [openH, openM] = restaurant.openTime.split(':').map(Number);
+    const [closeH, closeM] = restaurant.closeTime.split(':').map(Number);
+    const [bookH, bookM] = bookingTime.split(':').map(Number);
+
+    const openTimeMinutes = openH * 60 + openM;
+    const closeTimeMinutes = closeH * 60 + closeM;
+    const bookingTimeMinutes = bookH * 60 + bookM;
+
+    if (bookingTimeMinutes < openTimeMinutes || bookingTimeMinutes > closeTimeMinutes) {
+      throw new AppError(`Restaurant is only open from ${restaurant.openTime} to ${restaurant.closeTime}`, 400);
+    }
+  }
+
+  // Check if booking is in the past for today
+  if (bDate.getTime() === today.getTime()) {
+    const now = new Date();
+    const [bookH, bookM] = bookingTime.split(':').map(Number);
+    if (bookH < now.getHours() || (bookH === now.getHours() && bookM <= now.getMinutes())) {
+      throw new AppError('Cannot book a table in the past', 400);
+    }
   }
 
   // Generate confirmation code
@@ -430,7 +501,7 @@ export const createBooking = async (
     data: {
       restaurantId,
       customerId,
-      bookingDate: new Date(bookingDate),
+      bookingDate: bDate,
       bookingTime: new Date(`1970-01-01T${bookingTime}:00`),
       partySize,
       tablePreference,
@@ -445,7 +516,7 @@ export const createBooking = async (
   });
 
   // Emit to restaurant
-  emitToRestaurantManagement(io, restaurantId, 'new-booking', {
+  await emitToRestaurantManagement(getIO(), restaurantId, 'booking:new', {
     id: booking.id,
     bookingDate,
     bookingTime,
@@ -477,7 +548,14 @@ export const getCustomerBookings = async (customerId: string) => {
     orderBy: { bookingDate: 'desc' },
   });
 
-  return bookings;
+  // Map coverImage to imageUrl for frontend compatibility
+  return bookings.map((booking: any) => ({
+    ...booking,
+    restaurant: {
+      ...booking.restaurant,
+      imageUrl: booking.restaurant.coverImage,
+    },
+  }));
 };
 
 // Cancel booking
@@ -508,7 +586,7 @@ export const cancelBooking = async (bookingId: string, customerId: string) => {
   });
 
   // Emit to restaurant
-  emitToRestaurantManagement(io, booking.restaurantId, 'booking-cancelled', {
+  await emitToRestaurantManagement(getIO(), booking.restaurantId, 'booking:cancelled', {
     bookingId,
   });
 };
@@ -586,7 +664,7 @@ export const createOrder = async (
   });
 
   // Emit to restaurant management
-  emitToRestaurantManagement(io, restaurantId, 'new-order', {
+  await emitToRestaurantManagement(getIO(), restaurantId, 'order:new', {
     id: order.id,
     orderNumber: order.orderNumber,
     orderType: order.orderType,
@@ -649,5 +727,12 @@ export const getOrderHistory = async (customerId: string) => {
     orderBy: { createdAt: 'desc' },
   });
 
-  return orders;
+  // Map coverImage to imageUrl for frontend compatibility
+  return orders.map((order: any) => ({
+    ...order,
+    restaurant: {
+      ...order.restaurant,
+      imageUrl: order.restaurant.coverImage,
+    },
+  }));
 };

@@ -101,4 +101,10 @@ export const customerService = {
     const response = await api.get<ApiResponse<Order[]>>('/customer/orders');
     return response.data.data;
   },
+
+  // AI Features
+  async getOrderAheadRecommendations(restaurantId: string): Promise<any> {
+    const response = await api.get<ApiResponse<any>>(`/customer/recommendations?restaurantId=${restaurantId}`);
+    return response.data;
+  },
 };

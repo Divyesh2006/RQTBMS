@@ -1,15 +1,36 @@
 import { useQuery } from '@tanstack/react-query';
 import { motion } from 'framer-motion';
-import { Calendar, Clock, Users, MapPin, CheckCircle, XCircle, AlertCircle } from 'lucide-react';
+import { Calendar, Clock, Users, MapPin, CheckCircle, XCircle } from 'lucide-react';
 import { Card, CardContent, Badge, Skeleton } from '@/components/ui';
 import { customerService } from '@/services/customerService';
+import { useSocket } from '@/hooks/useSocket';
 import type { Booking } from '@/types';
+import { useEffect } from 'react';
+import { useQueryClient } from '@tanstack/react-query';
 
 export function BookingsPage() {
+  const queryClient = useQueryClient();
+  const { socket, on } = useSocket();
+
   const { data: bookings, isLoading } = useQuery({
     queryKey: ['myBookings'],
-    queryFn: () => customerService.getMyBookings(),
+    queryFn: () => customerService.getBookings(),
   });
+
+  useEffect(() => {
+    if (socket) {
+      const refresh = () => queryClient.invalidateQueries({ queryKey: ['myBookings'] });
+      const unsubscribe1 = on('booking:confirmed', refresh);
+      const unsubscribe2 = on('booking:rejected', refresh);
+      const unsubscribe3 = on('booking:updated', refresh);
+
+      return () => {
+        unsubscribe1?.();
+        unsubscribe2?.();
+        unsubscribe3?.();
+      };
+    }
+  }, [socket, queryClient, on]);
 
   const getStatusIcon = (status: Booking['status']) => {
     switch (status) {
@@ -25,12 +46,12 @@ export function BookingsPage() {
   };
 
   const getStatusBadge = (status: Booking['status']) => {
-    const variants: Record<Booking['status'], 'success' | 'warning' | 'error' | 'default'> = {
+    const variants: Record<Booking['status'], 'success' | 'warning' | 'danger' | 'default'> = {
       PENDING: 'warning',
       CONFIRMED: 'success',
-      CANCELLED: 'error',
+      CANCELLED: 'danger',
       COMPLETED: 'success',
-      NO_SHOW: 'error',
+      NO_SHOW: 'danger',
     };
     return <Badge variant={variants[status]}>{status.replace('_', ' ')}</Badge>;
   };
@@ -48,12 +69,12 @@ export function BookingsPage() {
     );
   }
 
-  const bookingList = bookings?.data || [];
+  const bookingList = bookings || [];
   const upcomingBookings = bookingList.filter(
-    (b: Booking) => new Date(b.dateTime) >= new Date() && b.status !== 'CANCELLED'
+    (b: Booking) => new Date(`${b.bookingDate}T${b.bookingTime}`) >= new Date() && b.status !== 'CANCELLED'
   );
   const pastBookings = bookingList.filter(
-    (b: Booking) => new Date(b.dateTime) < new Date() || b.status === 'CANCELLED'
+    (b: Booking) => new Date(`${b.bookingDate}T${b.bookingTime}`) < new Date() || b.status === 'CANCELLED'
   );
 
   return (
@@ -112,7 +133,7 @@ export function BookingsPage() {
                           <div className="flex items-center gap-2 text-sm">
                             <Calendar className="w-4 h-4 text-neutral-400" />
                             <span>
-                              {new Date(booking.dateTime).toLocaleDateString(undefined, {
+                              {new Date(booking.bookingDate).toLocaleDateString(undefined, {
                                 weekday: 'long',
                                 year: 'numeric',
                                 month: 'long',
@@ -123,10 +144,7 @@ export function BookingsPage() {
                           <div className="flex items-center gap-2 text-sm">
                             <Clock className="w-4 h-4 text-neutral-400" />
                             <span>
-                              {new Date(booking.dateTime).toLocaleTimeString([], {
-                                hour: '2-digit',
-                                minute: '2-digit',
-                              })}
+                              {booking.bookingTime}
                             </span>
                           </div>
                           <div className="flex items-center gap-2 text-sm">
@@ -171,11 +189,8 @@ export function BookingsPage() {
                               {booking.restaurant?.name || 'Restaurant'}
                             </h3>
                             <p className="text-sm text-neutral-500">
-                              {new Date(booking.dateTime).toLocaleDateString()} at{' '}
-                              {new Date(booking.dateTime).toLocaleTimeString([], {
-                                hour: '2-digit',
-                                minute: '2-digit',
-                              })}
+                              {new Date(booking.bookingDate).toLocaleDateString()} at{' '}
+                              {booking.bookingTime}
                             </p>
                           </div>
                           {getStatusBadge(booking.status)}

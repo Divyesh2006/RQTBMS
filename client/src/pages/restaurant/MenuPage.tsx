@@ -39,6 +39,7 @@ export function MenuPage() {
   const [editingItem, setEditingItem] = useState<MenuItem | null>(null);
   const [expandedCategories, setExpandedCategories] = useState<Set<string>>(new Set());
   const [hasInitializedExpanded, setHasInitializedExpanded] = useState(false);
+  const [deleteConfirm, setDeleteConfirm] = useState<{ show: boolean; item: MenuItem | null }>({ show: false, item: null });
 
   const [newCategory, setNewCategory] = useState({ name: '', description: '' });
   const [newItem, setNewItem] = useState<Partial<MenuItem>>({
@@ -95,6 +96,13 @@ export function MenuPage() {
       restaurantService.deleteMenuItem(restaurantId!, itemId),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['menu', restaurantId] });
+      setDeleteConfirm({ show: false, item: null });
+      // Success - item and associated orders deleted
+    },
+    onError: (error: any) => {
+      const message = error?.response?.data?.message || 'Failed to delete menu item';
+      alert(`Error: ${message}`);
+      setDeleteConfirm({ show: false, item: null });
     },
   });
 
@@ -307,11 +315,7 @@ export function MenuPage() {
                                 <Edit2 className="w-5 h-5" />
                               </button>
                               <button
-                                onClick={() => {
-                                  if (confirm('Delete this item?')) {
-                                    deleteItemMutation.mutate(item.id);
-                                  }
-                                }}
+                                onClick={() => setDeleteConfirm({ show: true, item })}
                                 className="p-2 rounded-lg text-neutral-400 hover:text-error hover:bg-error/10 transition-colors"
                               >
                                 <Trash2 className="w-5 h-5" />
@@ -547,6 +551,46 @@ export function MenuPage() {
             </Button>
           </div>
         </form>
+      </Modal>
+
+      {/* Delete Confirmation Modal */}
+      <Modal
+        isOpen={deleteConfirm.show}
+        onClose={() => setDeleteConfirm({ show: false, item: null })}
+        title="Delete Menu Item"
+        size="sm"
+      >
+        <div className="space-y-4">
+          <p className="text-neutral-600">
+            Are you sure you want to permanently delete <strong>{deleteConfirm.item?.name}</strong>?
+          </p>
+          <p className="text-sm text-amber-600 bg-amber-50 p-3 rounded-lg">
+            ⚠️ This will permanently remove the item and any associated order history from the database.
+          </p>
+          
+          <div className="flex gap-3 pt-2">
+            <Button
+              variant="outline"
+              className="flex-1"
+              onClick={() => setDeleteConfirm({ show: false, item: null })}
+              disabled={deleteItemMutation.isPending}
+            >
+              Cancel
+            </Button>
+            <Button
+              variant="outline"
+              className="flex-1 border-error text-error hover:bg-error hover:text-white"
+              onClick={() => {
+                if (deleteConfirm.item) {
+                  deleteItemMutation.mutate(deleteConfirm.item.id);
+                }
+              }}
+              isLoading={deleteItemMutation.isPending}
+            >
+              Delete Permanently
+            </Button>
+          </div>
+        </div>
       </Modal>
     </div>
   );
