@@ -20,6 +20,8 @@ export interface RestaurantSummary {
   id: string;
   name: string;
   isApproved: boolean;
+  isActive: boolean;
+  rejectionReason?: string | null;
   coverImage?: string;
 }
 
@@ -42,16 +44,20 @@ export interface RegisterRestaurantInput {
   email: string;
   phone?: string;
   password: string;
-  fullName: string;
+  name?: string;
+  fullName?: string;
   restaurantName: string;
   description?: string;
   cuisineType?: string;
   address: string;
-  latitude: number;
-  longitude: number;
-  restaurantPhone: string;
+  latitude?: number;
+  longitude?: number;
+  restaurantPhone?: string;
   restaurantEmail?: string;
-  openingHours: Record<string, { open: string; close: string }>;
+  openingHours?: Record<string, { open: string; close: string }>;
+  openTime?: string;
+  closeTime?: string;
+  averageWaitTime?: number;
   coverImage?: string;
 }
 
@@ -139,6 +145,14 @@ export interface MenuCategory {
   items?: MenuItem[];
 }
 
+export type PortionSize = 'quarter' | 'half' | 'full';
+
+export interface PortionPrices {
+  quarter?: number;
+  half?: number;
+  full?: number;
+}
+
 export interface MenuItem {
   id: string;
   restaurantId: string;
@@ -146,6 +160,7 @@ export interface MenuItem {
   name: string;
   description?: string;
   price: number;
+  portionPrices?: PortionPrices | null;
   imageUrl?: string;
   preparationTime?: number;
   dietaryTags?: string[];
@@ -160,6 +175,7 @@ export interface CreateMenuItemInput {
   name: string;
   description?: string;
   price: number;
+  portionPrices?: PortionPrices;
   imageUrl?: string;
   preparationTime?: number;
   dietaryTags?: string[];
@@ -168,7 +184,14 @@ export interface CreateMenuItemInput {
 }
 
 // Queue types
-export type QueueStatus = 'WAITING' | 'CALLED' | 'SEATED' | 'CANCELLED' | 'NO_SHOW';
+export type QueueStatus =
+  | 'WAITING'
+  | 'NEAR_BY'
+  | 'CALLED'
+  | 'SEATED'
+  | 'COMPLETED'
+  | 'CANCELLED'
+  | 'NO_SHOW';
 
 export interface QueueEntry {
   id: string;
@@ -218,6 +241,7 @@ export interface QueueEntry {
   guestPhone?: string;
   currentPosition?: number;
   position?: number;
+  canLeave?: boolean;
 }
 
 export interface JoinQueueInput {
@@ -317,8 +341,14 @@ export interface OrderItem {
   menuItemId: string;
   quantity: number;
   priceAtOrder: number;
-  customizations?: Record<string, any>;
+  customizations?: {
+    portionSize?: PortionSize;
+    [key: string]: any;
+  };
   notes?: string;
+  itemStatus?: 'PENDING' | 'PREPARING' | 'READY' | 'SERVED';
+  preparedAt?: string;
+  servedAt?: string;
   menuItem?: {
     name: string;
     imageUrl?: string;
@@ -334,7 +364,10 @@ export interface CreateOrderInput {
   items: {
     menuItemId: string;
     quantity: number;
-    customizations?: Record<string, any>;
+    customizations?: {
+      portionSize?: PortionSize;
+      [key: string]: any;
+    };
     notes?: string;
   }[];
   bookingId?: string;
@@ -344,9 +377,15 @@ export interface CreateOrderInput {
 
 // Cart types
 export interface CartItem {
+  id: string;
   menuItem: MenuItem;
   quantity: number;
-  customizations?: Record<string, any>;
+  portionSize?: PortionSize;
+  unitPrice: number;
+  customizations?: {
+    portionSize?: PortionSize;
+    [key: string]: any;
+  };
   notes?: string;
 }
 

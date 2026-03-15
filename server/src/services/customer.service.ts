@@ -1,10 +1,60 @@
 import { prisma } from '../lib/prisma';
 import { getIO } from '../lib/socket';
 import { AppError } from '../middleware/errorHandler';
-import { BookingStatus, QueueStatus, OrderType, OrderStatus } from '@prisma/client';
+import { BookingStatus, QueueStatus, OrderType, OrderStatus, TableStatus, PaymentStatus } from '@prisma/client';
 import { emitToRestaurantManagement, emitToUser, emitToRestaurant } from '../socket';
 import { v4 as uuidv4 } from 'uuid';
 import { calculateEstimatedWaitTime } from './waittime.ai.service';
+import { whatsappService } from './whatsapp.service';
+
+type PortionSize = 'quarter' | 'half' | 'full';
+
+const parsePortionSizeFromCustomizations = (
+  customizations: unknown
+): PortionSize | undefined => {
+  const portionSize =
+    customizations && typeof customizations === 'object'
+      ? (customizations as Record<string, unknown>).portionSize
+      : undefined;
+
+  if (portionSize === 'quarter' || portionSize === 'half' || portionSize === 'full') {
+    return portionSize;
+  }
+
+  return undefined;
+};
+
+const resolveOrderItemPrice = (
+  menuItem: { price: number; portionPrices: any },
+  portionSize?: PortionSize
+) => {
+  if (portionSize) {
+    const portionPrice = menuItem?.portionPrices?.[portionSize];
+    if (typeof portionPrice === 'number' && Number.isFinite(portionPrice) && portionPrice >= 0) {
+      return portionPrice;
+    }
+  }
+
+  return menuItem.price;
+};
+
+const normalizeOrderCustomizations = (
+  customizations: unknown,
+  portionSize?: PortionSize
+) => {
+  if (!portionSize) {
+    return customizations;
+  }
+
+  if (customizations && typeof customizations === 'object' && !Array.isArray(customizations)) {
+    return {
+      ...(customizations as Record<string, unknown>),
+      portionSize,
+    };
+  }
+
+  return { portionSize };
+};
 
 // Get nearby restaurants (or all if no location provided)
 export const getNearbyRestaurants = async (
@@ -196,6 +246,7 @@ export const getLiveTableStatus = async (restaurantId: string) => {
       id: true,
       tableNumber: true,
       capacity: true,
+      currentPartySize: true,
       positionX: true,
       positionY: true,
       tableType: true,
@@ -232,17 +283,36 @@ export const joinQueue = async (
   partySize: number,
   specialRequests?: string
 ) => {
+  const activeQueueStatuses = [QueueStatus.WAITING, QueueStatus.NEAR_BY, QueueStatus.CALLED];
+
   // Check if customer is already in queue for this restaurant
   const existingQueue = await prisma.queue.findFirst({
     where: {
       customerId,
       restaurantId,
-      status: QueueStatus.WAITING,
+      status: { in: activeQueueStatuses },
     },
   });
 
   if (existingQueue) {
     throw new AppError('You are already in the queue for this restaurant', 400);
+  }
+
+  // Prevent re-joining queue while currently seated.
+  const activeTable = await prisma.table.findFirst({
+    where: {
+      restaurantId,
+      currentCustomerId: customerId,
+      status: TableStatus.OCCUPIED,
+    },
+    select: { tableNumber: true },
+  });
+
+  if (activeTable) {
+    throw new AppError(
+      `You are already seated at table ${activeTable.tableNumber}.`,
+      400
+    );
   }
 
   // Get current queue position
@@ -296,13 +366,24 @@ export const joinQueue = async (
     },
     include: {
       restaurant: {
-        select: { name: true },
+        select: { name: true, address: true },
       },
       customer: {
-        select: { fullName: true, phone: true },
+        select: { fullName: true, phone: true, whatsappNotifications: true },
       },
     },
   });
+
+  // Send WhatsApp notification if enabled
+  if (queueEntry.customer.whatsappNotifications && queueEntry.customer.phone) {
+    whatsappService.sendQueueUpdate(queueEntry.customer.phone, {
+      customerName: queueEntry.customer.fullName,
+      restaurantName: queueEntry.restaurant.name,
+      position: queuePosition,
+      estimatedWaitTime,
+      queueId: queueEntry.id,
+    }).catch(err => console.error('Failed to send WhatsApp queue update:', err));
+  }
 
   // Emit real-time event to restaurant management
   await emitToRestaurantManagement(getIO(), restaurantId, 'queue:updated', {
@@ -312,6 +393,11 @@ export const joinQueue = async (
     partySize,
     queuePosition,
   });
+
+  // Broadcast live queue updates to all customers
+  broadcastQueueUpdates(restaurantId).catch(err => 
+    console.error('Error broadcasting queue updates:', err)
+  );
 
   return queueEntry;
 };
@@ -350,6 +436,7 @@ export const getQueueStatus = async (queueId: string, customerId: string) => {
     ...queueEntry,
     currentPosition: peopleAhead + 1,
     estimatedWaitTime,
+    canLeave: queueEntry.status === QueueStatus.WAITING,
   };
 };
 
@@ -387,6 +474,7 @@ export const getMyQueueStatus = async (customerId: string) => {
     ...queueEntry,
     currentPosition: peopleAhead + 1,
     estimatedWaitTime,
+    canLeave: queueEntry.status === QueueStatus.WAITING,
   };
 };
 
@@ -433,6 +521,11 @@ export const leaveQueue = async (queueId: string, customerId: string) => {
   emitToRestaurant(getIO(), queueEntry.restaurantId, 'queue:updated', {
     restaurantId: queueEntry.restaurantId,
   });
+
+  // Broadcast live queue updates to remaining customers
+  broadcastQueueUpdates(queueEntry.restaurantId).catch(err => 
+    console.error('Error broadcasting queue updates:', err)
+  );
 };
 
 // Create booking
@@ -512,8 +605,28 @@ export const createBooking = async (
       restaurant: {
         select: { name: true, address: true, phone: true },
       },
+      customer: {
+        select: { fullName: true, phone: true, whatsappNotifications: true },
+      },
     },
   });
+
+  // Combine booking date and time for WhatsApp notification
+  const bookingDateTime = new Date(bDate);
+  const [hours, minutes] = bookingTime.split(':').map(Number);
+  bookingDateTime.setHours(hours, minutes, 0, 0);
+
+  // Send WhatsApp booking confirmation if enabled
+  if (booking.customer.whatsappNotifications && booking.customer.phone) {
+    whatsappService.sendBookingConfirmation(booking.customer.phone, {
+      customerName: booking.customer.fullName,
+      restaurantName: booking.restaurant.name,
+      restaurantAddress: booking.restaurant.address,
+      dateTime: bookingDateTime,
+      partySize,
+      bookingId: booking.id,
+    }).catch(err => console.error('Failed to send WhatsApp booking confirmation:', err));
+  }
 
   // Emit to restaurant
   await emitToRestaurantManagement(getIO(), restaurantId, 'booking:new', {
@@ -607,12 +720,12 @@ export const createOrder = async (
   specialInstructions?: string
 ) => {
   // Validate menu items and calculate total
-  const menuItemIds = items.map((i) => i.menuItemId);
+  const uniqueMenuItemIds = [...new Set(items.map((i) => i.menuItemId))];
   const menuItems = await prisma.menuItem.findMany({
-    where: { id: { in: menuItemIds }, restaurantId, isAvailable: true },
+    where: { id: { in: uniqueMenuItemIds }, restaurantId, isAvailable: true },
   });
 
-  if (menuItems.length !== menuItemIds.length) {
+  if (menuItems.length !== uniqueMenuItemIds.length) {
     throw new AppError('Some menu items are not available', 400);
   }
 
@@ -620,13 +733,16 @@ export const createOrder = async (
   let totalAmount = 0;
   const orderItems = items.map((item) => {
     const menuItem = menuItems.find((m: any) => m.id === item.menuItemId)!;
-    const itemTotal = menuItem.price * item.quantity;
+    const portionSize = parsePortionSizeFromCustomizations(item.customizations);
+    const unitPrice = resolveOrderItemPrice(menuItem as any, portionSize);
+    const itemTotal = unitPrice * item.quantity;
     totalAmount += itemTotal;
+
     return {
       menuItemId: item.menuItemId,
       quantity: item.quantity,
-      priceAtOrder: menuItem.price,
-      customizations: item.customizations,
+      priceAtOrder: unitPrice,
+      customizations: normalizeOrderCustomizations(item.customizations, portionSize) as any,
       notes: item.notes,
     };
   });
@@ -719,7 +835,7 @@ export const getOrderHistory = async (customerId: string) => {
       items: {
         include: {
           menuItem: {
-            select: { name: true },
+            select: { name: true, imageUrl: true, preparationTime: true, dietaryTags: true },
           },
         },
       },
@@ -735,4 +851,174 @@ export const getOrderHistory = async (customerId: string) => {
       imageUrl: order.restaurant.coverImage,
     },
   }));
+};
+
+// Get current bill for customer's active table
+export const getCurrentBill = async (customerId: string, restaurantId: string) => {
+  // Find customer's current table
+  const table = await prisma.table.findFirst({
+    where: {
+      restaurantId,
+      currentCustomerId: customerId,
+      status: TableStatus.OCCUPIED,
+    },
+    include: {
+      orders: {
+        where: {
+          customerId,
+          status: {
+            notIn: [OrderStatus.CANCELLED],
+          },
+        },
+        include: {
+          items: {
+            include: {
+              menuItem: {
+                select: { name: true, price: true, imageUrl: true },
+              },
+            },
+          },
+        },
+        orderBy: { createdAt: 'asc' },
+      },
+    },
+  });
+
+  if (!table) {
+    throw new AppError('You are not currently seated at any table in this restaurant', 404);
+  }
+
+  // Calculate bill totals
+  const subtotal = table.orders.reduce((sum, order) => sum + order.totalAmount, 0);
+  const tax = subtotal * 0.08; // 8% tax
+  const total = subtotal + tax;
+
+  // Separate paid and unpaid orders
+  const paidOrders = table.orders.filter(o => o.paymentStatus === PaymentStatus.PAID);
+  const unpaidOrders = table.orders.filter(o => o.paymentStatus !== PaymentStatus.PAID);
+
+  return {
+    tableNumber: table.tableNumber,
+    tableId: table.id,
+    seatedAt: table.seatedAt,
+    orders: table.orders,
+    paidOrders,
+    unpaidOrders,
+    subtotal,
+    tax,
+    total,
+    paymentStatus: unpaidOrders.length === 0 ? 'PAID' : 'PENDING',
+  };
+};
+
+// Get completed bills/payment history
+export const getCompletedBills = async (customerId: string) => {
+  // Find all completed queue entries with their orders
+  const completedSessions = await prisma.queue.findMany({
+    where: {
+      customerId,
+      status: QueueStatus.COMPLETED,
+    },
+    include: {
+      restaurant: {
+        select: {
+          id: true,
+          name: true,
+          coverImage: true,
+          address: true,
+        },
+      },
+      table: {
+        select: {
+          tableNumber: true,
+        },
+      },
+      orders: {
+        where: {
+          status: OrderStatus.COMPLETED,
+          paymentStatus: PaymentStatus.PAID,
+        },
+        include: {
+          items: {
+            include: {
+              menuItem: {
+                select: { name: true, price: true, imageUrl: true },
+              },
+            },
+          },
+        },
+      },
+    },
+    orderBy: { completedAt: 'desc' },
+  });
+
+  return completedSessions.map((session) => {
+    const subtotal = session.orders.reduce((sum, order) => sum + order.totalAmount, 0);
+    const tax = subtotal * 0.08;
+    const total = subtotal + tax;
+
+    return {
+      id: session.id,
+      restaurant: session.restaurant,
+      tableNumber: session.table?.tableNumber,
+      seatedAt: session.seatedAt,
+      completedAt: session.completedAt,
+      orders: session.orders,
+      subtotal,
+      tax,
+      total,
+      paymentStatus: 'PAID',
+    };
+  });
+};
+
+// Broadcast live queue updates to all customers in a restaurant's queue
+export const broadcastQueueUpdates = async (restaurantId: string) => {
+  try {
+    // Get all waiting customers in queue
+    const queueEntries = await prisma.queue.findMany({
+      where: {
+        restaurantId,
+        status: { in: [QueueStatus.WAITING, QueueStatus.CALLED] },
+      },
+      include: {
+        restaurant: {
+          select: { name: true, averageWaitTime: true },
+        },
+      },
+      orderBy: { queuePosition: 'asc' },
+    });
+
+    // Get available tables count
+    const availableTables = await prisma.table.count({
+      where: {
+        restaurantId,
+        status: TableStatus.AVAILABLE,
+      },
+    });
+
+    // Emit updates to each customer
+    for (let i = 0; i < queueEntries.length; i++) {
+      const entry = queueEntries[i];
+      const peopleAhead = entry.queuePosition - 1;
+      const estimatedWaitTime = peopleAhead * (entry.restaurant.averageWaitTime || 15);
+
+      emitToUser(getIO(), entry.customerId, 'queue:live-update', {
+        queueId: entry.id,
+        currentPosition: entry.queuePosition,
+        peopleAhead,
+        totalInQueue: queueEntries.length,
+        estimatedWaitTime,
+        status: entry.status,
+        availableTables,
+        restaurantName: entry.restaurant.name,
+        canLeave: entry.status === QueueStatus.WAITING,
+        timestamp: new Date(),
+      });
+    }
+
+    console.log(`[Queue] Broadcasted live updates to ${queueEntries.length} customers in restaurant ${restaurantId}`);
+  } catch (error) {
+    console.error('[Queue] Error broadcasting queue updates:', error);
+  }
 };

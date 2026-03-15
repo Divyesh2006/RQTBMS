@@ -28,10 +28,10 @@ export function GlobalStateOverlay({
             color: 'text-primary',
         },
         error: {
-            icon: <AlertCircle className="w-12 h-12 text-danger" />,
+            icon: <AlertCircle className="w-12 h-12 text-error" />,
             defaultTitle: 'Connection Interrupted',
             defaultMessage: 'We encountered a momentary lapse in the neural link.',
-            color: 'text-danger',
+            color: 'text-error',
         },
         empty: {
             icon: <Inbox className="w-12 h-12 text-neutral-400" />,
@@ -56,7 +56,7 @@ export function GlobalStateOverlay({
             >
                 <div className="flex justify-center">
                     <div className={cn(
-                        "p-6 rounded-[2.5rem] bg-white shadow-2xl border border-neutral-100 flex items-center justify-center",
+                        "p-6 rounded-[2rem] bg-white shadow-floating border border-neutral-200 flex items-center justify-center",
                         type === 'loading' ? 'animate-pulse' : ''
                     )}>
                         {config.icon}

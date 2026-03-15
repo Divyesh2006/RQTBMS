@@ -7,6 +7,7 @@ import {
   QueueStatus,
   BookingStatus,
   OrderStatus,
+  OrderItemStatus,
   OrderType,
   PaymentStatus,
 } from '@prisma/client';
@@ -20,6 +21,7 @@ import { generateMenuItemImage } from './ai.service';
 import { recordActualWaitTime } from './waittime.ai.service';
 import { aiQueueService } from './ai-queue.service';
 import { cacheService } from './cache.service';
+import { broadcastQueueUpdates } from './customer.service';
 
 // Update restaurant profile
 export const updateRestaurantProfile = async (
@@ -268,6 +270,7 @@ export const updateTableStatus = async (
     }
 
     updateData.currentCustomerId = null;
+    updateData.currentPartySize = null;
     updateData.seatedAt = null;
     updateData.estimatedFreeAt = null;
   }
@@ -323,6 +326,85 @@ export const updateTableStatus = async (
   return updatedTable;
 };
 
+// Create walk-in customer and seat at table
+export const createWalkInCustomer = async (
+  restaurantId: string,
+  name: string,
+  phone: string,
+  partySize: number,
+  tableId: string
+) => {
+  const table = await prisma.table.findUnique({
+    where: { id: tableId },
+  });
+
+  if (!table) {
+    throw new AppError('Table not found', 404);
+  }
+
+  if (table.restaurantId !== restaurantId) {
+    throw new AppError('Table does not belong to this restaurant', 403);
+  }
+
+  if (table.status === TableStatus.OCCUPIED) {
+    throw new AppError('Table is already occupied', 400);
+  }
+
+  // Find or create customer by phone
+  let customer = await prisma.user.findFirst({
+    where: {
+      phone,
+      role: 'CUSTOMER',
+    },
+  });
+
+  if (!customer) {
+    // Create new customer
+    customer = await prisma.user.create({
+      data: {
+        fullName: name,
+        phone,
+        email: `walkin_${Date.now()}@temp.local`, // Temporary email
+        role: 'CUSTOMER',
+        passwordHash: 'N/A', // Walk-in customers don't need real passwords
+      },
+    });
+  } else if (customer.fullName !== name) {
+    // Update customer name if different
+    customer = await prisma.user.update({
+      where: { id: customer.id },
+      data: { fullName: name },
+    });
+  }
+
+  // Update table to occupied
+  const updatedTable = await prisma.table.update({
+    where: { id: tableId },
+    data: {
+      status: TableStatus.OCCUPIED,
+      currentCustomerId: customer.id,
+      currentPartySize: partySize,
+      seatedAt: new Date(),
+      estimatedFreeAt: new Date(Date.now() + 60 * 60 * 1000), // 1 hour estimate
+    },
+    include: {
+      currentCustomer: {
+        select: { id: true, fullName: true, phone: true },
+      },
+    },
+  });
+
+  // Emit table status update
+  emitToRestaurant(getIO(), restaurantId, 'table:status-changed', {
+    tableId,
+    status: TableStatus.OCCUPIED,
+  });
+
+  console.log(`[Walk-in] Customer "${name}" seated at table ${table.tableNumber}`);
+
+  return { customer, table: updatedTable };
+};
+
 // Get all tables
 export const getTables = async (restaurantId: string) => {
   return prisma.table.findMany({
@@ -375,6 +457,111 @@ export const createMenuCategory = async (
   return category;
 };
 
+type PortionPricesInput =
+  | {
+      quarter?: number;
+      half?: number;
+      full?: number;
+    }
+  | null
+  | undefined;
+
+const normalizePortionPrices = (portionPrices: PortionPricesInput) => {
+  if (!portionPrices || typeof portionPrices !== 'object') {
+    return undefined;
+  }
+
+  const normalized: {
+    quarter?: number;
+    half?: number;
+    full?: number;
+  } = {};
+
+  (['quarter', 'half', 'full'] as const).forEach((size) => {
+    const value = portionPrices[size];
+    if (typeof value === 'number' && Number.isFinite(value) && value >= 0) {
+      normalized[size] = value;
+    }
+  });
+
+  return Object.keys(normalized).length > 0 ? normalized : undefined;
+};
+
+const resolvePrimaryPrice = (
+  explicitPrice: number | undefined,
+  portionPrices: ReturnType<typeof normalizePortionPrices>
+) => {
+  if (
+    typeof explicitPrice === 'number' &&
+    Number.isFinite(explicitPrice) &&
+    explicitPrice >= 0
+  ) {
+    return explicitPrice;
+  }
+
+  const fallbackPrice =
+    portionPrices?.full ?? portionPrices?.half ?? portionPrices?.quarter;
+
+  if (
+    typeof fallbackPrice === 'number' &&
+    Number.isFinite(fallbackPrice) &&
+    fallbackPrice >= 0
+  ) {
+    return fallbackPrice;
+  }
+
+  throw new AppError('Provide a valid default price or at least one portion price', 400);
+};
+
+type PortionSize = 'quarter' | 'half' | 'full';
+
+const parsePortionSizeFromCustomizations = (
+  customizations: unknown
+): PortionSize | undefined => {
+  const portionSize =
+    customizations && typeof customizations === 'object'
+      ? (customizations as Record<string, unknown>).portionSize
+      : undefined;
+
+  if (portionSize === 'quarter' || portionSize === 'half' || portionSize === 'full') {
+    return portionSize;
+  }
+
+  return undefined;
+};
+
+const resolveOrderItemPrice = (
+  menuItem: { price: number; portionPrices: any },
+  portionSize?: PortionSize
+) => {
+  if (portionSize) {
+    const portionPrice = menuItem?.portionPrices?.[portionSize];
+    if (typeof portionPrice === 'number' && Number.isFinite(portionPrice) && portionPrice >= 0) {
+      return portionPrice;
+    }
+  }
+
+  return menuItem.price;
+};
+
+const normalizeOrderCustomizations = (
+  customizations: unknown,
+  portionSize?: PortionSize
+) => {
+  if (!portionSize) {
+    return customizations;
+  }
+
+  if (customizations && typeof customizations === 'object' && !Array.isArray(customizations)) {
+    return {
+      ...(customizations as Record<string, unknown>),
+      portionSize,
+    };
+  }
+
+  return { portionSize };
+};
+
 // Create menu item
 export const createMenuItem = async (
   restaurantId: string,
@@ -383,12 +570,18 @@ export const createMenuItem = async (
     categoryId: string;
     name: string;
     description?: string;
-    price: number;
+    price?: number;
+    portionPrices?: {
+      quarter?: number;
+      half?: number;
+      full?: number;
+    };
     imageUrl?: string;
     preparationTime?: number;
     dietaryTags?: string[];
     dietaryInfo?: string[]; // Accept from frontend
     allergens?: string[];
+    isPopular?: boolean;
     displayOrder?: number;
   }
 ) => {
@@ -400,10 +593,15 @@ export const createMenuItem = async (
     throw new AppError('Not authorized', 403);
   }
 
+  const normalizedPortionPrices = normalizePortionPrices(data.portionPrices);
+  const primaryPrice = resolvePrimaryPrice(data.price, normalizedPortionPrices);
+
   // Transform dietaryInfo to dietaryTags if needed
-  const { dietaryInfo, dietaryTags, ...restData } = data;
+  const { dietaryInfo, dietaryTags, portionPrices, price, ...restData } = data;
   const itemData = {
     ...restData,
+    price: primaryPrice,
+    portionPrices: normalizedPortionPrices,
     dietaryTags: dietaryTags || dietaryInfo || [],
   };
 
@@ -461,11 +659,17 @@ export const updateMenuItem = async (
     name?: string;
     description?: string;
     price?: number;
+    portionPrices?: {
+      quarter?: number;
+      half?: number;
+      full?: number;
+    } | null;
     imageUrl?: string;
     preparationTime?: number;
     dietaryTags?: string[];
     allergens?: string[];
     isAvailable?: boolean;
+    isPopular?: boolean;
     displayOrder?: number;
   }
 ) => {
@@ -482,9 +686,35 @@ export const updateMenuItem = async (
     throw new AppError('Not authorized', 403);
   }
 
+  const hasPortionPricesPatch = Object.prototype.hasOwnProperty.call(data, 'portionPrices');
+  const normalizedPortionPrices = hasPortionPricesPatch
+    ? normalizePortionPrices(data.portionPrices)
+    : undefined;
+
+  let resolvedPrice = data.price;
+  if (resolvedPrice !== undefined && (!Number.isFinite(resolvedPrice) || resolvedPrice < 0)) {
+    throw new AppError('Price must be a non-negative number', 400);
+  }
+
+  if (resolvedPrice === undefined && hasPortionPricesPatch && normalizedPortionPrices) {
+    resolvedPrice = resolvePrimaryPrice(undefined, normalizedPortionPrices);
+  }
+
+  const updateData: Record<string, unknown> = {
+    ...data,
+  };
+
+  if (hasPortionPricesPatch) {
+    updateData.portionPrices = normalizedPortionPrices ?? null;
+  }
+
+  if (resolvedPrice !== undefined) {
+    updateData.price = resolvedPrice;
+  }
+
   const updatedItem = await prisma.menuItem.update({
     where: { id: itemId },
-    data,
+    data: updateData,
   });
 
   // Invalidate menu cache
@@ -602,7 +832,7 @@ export const getQueue = async (restaurantId: string) => {
   return prisma.queue.findMany({
     where: {
       restaurantId,
-      status: { in: [QueueStatus.WAITING, QueueStatus.CALLED] },
+      status: { in: [QueueStatus.WAITING, QueueStatus.NEAR_BY, QueueStatus.CALLED] },
       joinedAt: { gte: new Date(new Date().setHours(0, 0, 0, 0)) },
     },
     include: {
@@ -633,6 +863,11 @@ export const callCustomer = async (queueId: string) => {
     message: "You're next! Please get ready.",
   });
 
+  // Broadcast live queue updates
+  broadcastQueueUpdates(queueEntry.restaurantId).catch(err => 
+    console.error('Error broadcasting queue updates:', err)
+  );
+
   return queueEntry;
 };
 
@@ -647,6 +882,7 @@ export const seatCustomer = async (queueId: string, tableId?: string) => {
   }
 
   let finalTableId = tableId;
+  const activeQueueStatuses: QueueStatus[] = [QueueStatus.WAITING, QueueStatus.NEAR_BY, QueueStatus.CALLED];
 
   // If tableId is not provided, find the best available table
   if (!finalTableId) {
@@ -659,7 +895,10 @@ export const seatCustomer = async (queueId: string, tableId?: string) => {
     });
 
     if (availableTables.length === 0) {
-      throw new AppError('No available tables to seat this customer', 400);
+      throw new AppError(
+        `No available tables. All tables are currently occupied or reserved.`,
+        400
+      );
     }
 
     // Use logic to find best match:
@@ -675,19 +914,108 @@ export const seatCustomer = async (queueId: string, tableId?: string) => {
     }
 
     if (!bestMatch) {
-      throw new AppError(`No tables available with enough capacity for party of ${queueEntry.partySize}`, 400);
+      const maxCapacity = Math.max(...availableTables.map(t => t.capacity));
+      throw new AppError(
+        `No tables available with capacity for party of ${queueEntry.partySize}. ` +
+        `Largest available table seats ${maxCapacity}.`,
+        400
+      );
     }
 
     finalTableId = bestMatch.id;
   }
 
-  // Check if customer is already seated elsewhere
-  const alreadySeated = await prisma.table.findUnique({
-    where: { currentCustomerId: queueEntry.customerId }
+  // Check if customer is already seated elsewhere.
+  // For legacy walk-ins that reused manager IDs, auto-repair by assigning a dedicated walk-in customer.
+  let seatingCustomerId = queueEntry.customerId;
+
+  const alreadySeated = await prisma.table.findFirst({
+    where: {
+      currentCustomerId: seatingCustomerId,
+      status: TableStatus.OCCUPIED,
+    },
+    select: {
+      id: true,
+      tableNumber: true,
+      restaurantId: true,
+    },
   });
 
   if (alreadySeated) {
-    throw new AppError(`Customer is already seated at table ${alreadySeated.tableNumber}`, 400);
+    const isSameRestaurantAlreadySeated = alreadySeated.restaurantId === queueEntry.restaurantId;
+    const isQueueActive = activeQueueStatuses.includes(queueEntry.status as QueueStatus);
+
+    // If queue state lags and customer is already seated in this venue, sync instead of failing.
+    if (isSameRestaurantAlreadySeated && isQueueActive) {
+      const [syncedQueue, occupiedTable] = await prisma.$transaction([
+        prisma.queue.update({
+          where: { id: queueId },
+          data: {
+            status: QueueStatus.SEATED,
+            seatedAt: new Date(),
+            tableId: alreadySeated.id,
+          },
+        }),
+        prisma.table.findUniqueOrThrow({
+          where: { id: alreadySeated.id },
+        }),
+        prisma.queue.updateMany({
+          where: {
+            restaurantId: queueEntry.restaurantId,
+            status: { in: activeQueueStatuses },
+            queuePosition: { gt: queueEntry.queuePosition },
+          },
+          data: { queuePosition: { decrement: 1 } },
+        }),
+      ]);
+
+      emitToRestaurant(getIO(), queueEntry.restaurantId, 'queue:updated', {
+        restaurantId: queueEntry.restaurantId,
+      });
+
+      emitToRestaurant(getIO(), queueEntry.restaurantId, 'table:status-changed', {
+        tableId: alreadySeated.id,
+        status: TableStatus.OCCUPIED,
+      });
+
+      broadcastQueueUpdates(queueEntry.restaurantId).catch(err =>
+        console.error('Error broadcasting queue updates:', err)
+      );
+
+      return { queue: syncedQueue, table: occupiedTable, preOrdersSent: 0, autoRecovered: true };
+    }
+
+    const shouldAutoRepairWalkIn = queueEntry.join_channel === 'WALK_IN' && queueEntry.status !== QueueStatus.SEATED;
+
+    if (shouldAutoRepairWalkIn) {
+      const suffix = `${Date.now()}${Math.floor(Math.random() * 1000)}`;
+      const guestNameMatch = queueEntry.specialRequests?.match(/^Walk-in:\s*([^-()]+)/i);
+      const guestName = guestNameMatch?.[1]?.trim() || `Walk-in Guest ${queueEntry.queuePosition}`;
+
+      const walkInCustomer = await prisma.user.create({
+        data: {
+          fullName: guestName,
+          email: `walkin_repair_${suffix}@temp.local`,
+          phone: `+1${suffix}`,
+          role: 'CUSTOMER',
+          passwordHash: 'N/A',
+        },
+      });
+
+      await prisma.queue.update({
+        where: { id: queueId },
+        data: { customerId: walkInCustomer.id },
+      });
+
+      seatingCustomerId = walkInCustomer.id;
+    } else {
+      const venueMessage =
+        alreadySeated.restaurantId === queueEntry.restaurantId
+          ? `Customer is already seated at table ${alreadySeated.tableNumber}. Please clear the table first before seating again.`
+          : `Customer is already seated at another restaurant session (table ${alreadySeated.tableNumber}).`;
+
+      throw new AppError(venueMessage, 400);
+    }
   }
 
   // Transaction: update queue, table, and recalculate positions
@@ -706,7 +1034,8 @@ export const seatCustomer = async (queueId: string, tableId?: string) => {
       where: { id: finalTableId },
       data: {
         status: TableStatus.OCCUPIED,
-        currentCustomerId: queueEntry.customerId,
+        currentCustomerId: seatingCustomerId,
+        currentPartySize: queueEntry.partySize,
         seatedAt: new Date(),
         estimatedFreeAt: new Date(Date.now() + 60 * 60 * 1000),
       },
@@ -715,7 +1044,7 @@ export const seatCustomer = async (queueId: string, tableId?: string) => {
     prisma.queue.updateMany({
       where: {
         restaurantId: queueEntry.restaurantId,
-        status: QueueStatus.WAITING,
+        status: { in: activeQueueStatuses },
         queuePosition: { gt: queueEntry.queuePosition },
       },
       data: { queuePosition: { decrement: 1 } },
@@ -727,11 +1056,59 @@ export const seatCustomer = async (queueId: string, tableId?: string) => {
     console.error('Error recording wait time for AI learning:', err)
   );
 
+  // ✨ AUTO-SEND PRE-ORDERS TO KITCHEN
+  // Check if customer placed any orders while in queue
+  const queueOrders = await prisma.order.findMany({
+    where: {
+      queueId,
+      status: OrderStatus.PLACED,
+    },
+    include: {
+      items: {
+        include: {
+          menuItem: {
+            select: { name: true, preparationTime: true, courseType: true },
+          },
+        },
+      },
+    },
+  });
+
+  if (queueOrders.length > 0) {
+    console.log(`[Seating] Found ${queueOrders.length} pre-orders for queue ${queueId}. Sending to kitchen...`);
+    
+    // Update orders with tableId and send to kitchen
+    await prisma.order.updateMany({
+      where: {
+        id: { in: queueOrders.map(o => o.id) },
+      },
+      data: {
+        tableId: finalTableId,
+        status: OrderStatus.CONFIRMED,
+        kitchenSentAt: new Date(),
+      },
+    });
+
+    // Notify kitchen for each order
+    for (const order of queueOrders) {
+      emitToKitchen(getIO(), queueEntry.restaurantId, 'order:new', {
+        orderId: order.id,
+        orderNumber: order.orderNumber,
+        tableNumber: updatedTable.tableNumber,
+        items: order.items,
+        specialInstructions: order.specialInstructions,
+      });
+    }
+
+    console.log(`[Seating] Pre-orders sent to kitchen for table ${updatedTable.tableNumber}`);
+  }
+
   // Notify customer
-  emitToUser(getIO(), queueEntry.customerId, 'queue:seated', {
+  emitToUser(getIO(), seatingCustomerId, 'queue:seated', {
     queueId,
     tableNumber: updatedTable.tableNumber,
-    message: `Your table(${updatedTable.tableNumber}) is ready! Please proceed.`,
+    message: `Your table(${updatedTable.tableNumber}) is ready! Please proceed.${queueOrders.length > 0 ? ' Your pre-orders have been sent to the kitchen.' : ''}`,
+    preOrdersSent: queueOrders.length,
   });
 
   // Update queue positions for others
@@ -741,11 +1118,16 @@ export const seatCustomer = async (queueId: string, tableId?: string) => {
 
   // Update table status for viewers
   emitToRestaurant(getIO(), queueEntry.restaurantId, 'table:status-changed', {
-    tableId,
+    tableId: finalTableId,
     status: TableStatus.OCCUPIED,
   });
 
-  return { queue: updatedQueue, table: updatedTable };
+  // Broadcast live queue updates to remaining customers
+  broadcastQueueUpdates(queueEntry.restaurantId).catch(err => 
+    console.error('Error broadcasting queue updates:', err)
+  );
+
+  return { queue: updatedQueue, table: updatedTable, preOrdersSent: queueOrders.length };
 };
 
 // Remove from queue
@@ -766,7 +1148,7 @@ export const removeFromQueue = async (queueId: string) => {
     prisma.queue.updateMany({
       where: {
         restaurantId: queueEntry.restaurantId,
-        status: QueueStatus.WAITING,
+        status: { in: [QueueStatus.WAITING, QueueStatus.NEAR_BY, QueueStatus.CALLED] },
         queuePosition: { gt: queueEntry.queuePosition },
       },
       data: { queuePosition: { decrement: 1 } },
@@ -776,6 +1158,11 @@ export const removeFromQueue = async (queueId: string) => {
   emitToRestaurant(getIO(), queueEntry.restaurantId, 'queue:updated', {
     restaurantId: queueEntry.restaurantId,
   });
+
+  // Broadcast live queue updates to remaining customers
+  broadcastQueueUpdates(queueEntry.restaurantId).catch(err => 
+    console.error('Error broadcasting queue updates:', err)
+  );
 };
 
 // ==================== BOOKING MANAGEMENT ====================
@@ -854,18 +1241,30 @@ export const rejectBooking = async (bookingId: string, reason?: string) => {
 // Get orders
 export const getOrders = async (
   restaurantId: string,
-  filters?: { status?: OrderStatus | string; tableId?: string }
+  filters?: { status?: OrderStatus | string; tableId?: string; limit?: number }
 ) => {
   try {
     console.log(`[Orders] Fetching orders for restaurant ${restaurantId} with filters:`, filters);
+    
+    // Build where clause
+    const whereClause: any = {
+      restaurantId,
+    };
+    
+    if (filters?.tableId) {
+      whereClause.tableId = filters.tableId;
+    }
+    
+    if (filters?.status) {
+      if (filters.status === 'active') {
+        whereClause.status = { notIn: [OrderStatus.COMPLETED, OrderStatus.CANCELLED] };
+      } else {
+        whereClause.status = filters.status as OrderStatus;
+      }
+    }
+    
     const orders = await prisma.order.findMany({
-      where: {
-        restaurantId,
-        ...(filters?.tableId && { tableId: filters.tableId }),
-        ...(filters?.status && (filters.status === 'active'
-          ? { status: { notIn: ['COMPLETED', 'CANCELLED'] as any } }
-          : { status: filters.status as any })),
-      },
+      where: whereClause,
       include: {
         customer: {
           select: { id: true, fullName: true, phone: true },
@@ -882,6 +1281,7 @@ export const getOrders = async (
         },
       },
       orderBy: { createdAt: 'desc' },
+      ...(filters?.limit && { take: filters.limit }),
     });
     return orders;
   } catch (error) {
@@ -930,12 +1330,65 @@ export const updateOrderStatus = async (orderId: string, status: OrderStatus) =>
   return order;
 };
 
+// Update individual order item status
+export const updateOrderItemStatus = async (
+  orderId: string,
+  itemId: string,
+  itemStatus: OrderItemStatus
+) => {
+  const item = await prisma.orderItem.update({
+    where: { id: itemId },
+    data: {
+      itemStatus,
+      ...(itemStatus === OrderItemStatus.READY && { preparedAt: new Date() }),
+      ...(itemStatus === OrderItemStatus.SERVED && { servedAt: new Date() }),
+    },
+    include: {
+      order: {
+        select: {
+          restaurantId: true,
+          customerId: true,
+          items: { select: { itemStatus: true } },
+        },
+      },
+      menuItem: { select: { name: true } },
+    },
+  });
+
+  // Check if all items have reached the same status → auto-advance order
+  const allItems = item.order.items;
+  const allReady = allItems.every((i) => i.itemStatus === OrderItemStatus.READY || i.itemStatus === OrderItemStatus.SERVED);
+  const allServed = allItems.every((i) => i.itemStatus === OrderItemStatus.SERVED);
+
+  if (allServed) {
+    await prisma.order.update({ where: { id: orderId }, data: { status: OrderStatus.SERVED, servedAt: new Date() } });
+    emitToUser(getIO(), item.order.customerId, 'order:updated', { orderId, status: 'SERVED', message: 'Your order has been fully served!' });
+  } else if (allReady) {
+    await prisma.order.update({ where: { id: orderId }, data: { status: OrderStatus.READY, preparedAt: new Date() } });
+    emitToUser(getIO(), item.order.customerId, 'order:updated', { orderId, status: 'READY', message: 'Your order is ready to be served!' });
+  }
+
+  emitToKitchen(getIO(), item.order.restaurantId, 'order:item:updated', {
+    orderId,
+    itemId,
+    itemStatus,
+    menuItemName: item.menuItem.name,
+  });
+
+  return item;
+};
+
 // Send order to kitchen
 // Create order from restaurant side
 export const createOrder = async (
   restaurantId: string,
   tableId: string,
-  items: { menuItemId: string; quantity: number }[],
+  items: Array<{
+    menuItemId: string;
+    quantity: number;
+    customizations?: any;
+    notes?: string;
+  }>,
   staffId?: string
 ) => {
   const table = await prisma.table.findUnique({
@@ -962,15 +1415,37 @@ export const createOrder = async (
   }
 
   // Calculate total
+  const uniqueMenuItemIds = [...new Set(items.map((item) => item.menuItemId))];
   const menuItems = await prisma.menuItem.findMany({
-    where: { id: { in: items.map(i => i.menuItemId) } }
+    where: {
+      id: { in: uniqueMenuItemIds },
+      restaurantId,
+      isAvailable: true,
+    },
   });
 
-  let subtotal = 0;
-  items.forEach(item => {
-    const mi = menuItems.find(m => m.id === item.menuItemId);
-    if (mi) subtotal += mi.price * item.quantity;
+  if (menuItems.length !== uniqueMenuItemIds.length) {
+    throw new AppError('Some menu items are not available', 400);
+  }
+
+  const orderItems = items.map((item) => {
+    const menuItem = menuItems.find((menu) => menu.id === item.menuItemId)!;
+    const portionSize = parsePortionSizeFromCustomizations(item.customizations);
+    const unitPrice = resolveOrderItemPrice(menuItem as any, portionSize);
+
+    return {
+      menuItemId: item.menuItemId,
+      quantity: item.quantity,
+      priceAtOrder: unitPrice,
+      customizations: normalizeOrderCustomizations(item.customizations, portionSize) as any,
+      notes: item.notes,
+    };
   });
+
+  const subtotal = orderItems.reduce(
+    (sum, item) => sum + item.priceAtOrder * item.quantity,
+    0
+  );
 
   const orderNumber = `ORD-${Math.random().toString(36).substr(2, 6).toUpperCase()}`;
 
@@ -985,11 +1460,7 @@ export const createOrder = async (
       status: OrderStatus.PLACED,
       totalAmount: subtotal,
       items: {
-        create: items.map(item => ({
-          menuItemId: item.menuItemId,
-          quantity: item.quantity,
-          priceAtOrder: menuItems.find(m => m.id === item.menuItemId)?.price || 0
-        }))
+        create: orderItems,
       }
     },
     include: { items: { include: { menuItem: true } } }
@@ -1036,7 +1507,9 @@ export const generateTableBill = async (restaurantId: string, tableId: string) =
   if (!table) throw new AppError('Table not found', 404);
 
   console.log(`[Bill] Found ${table.orders.length} active orders for table ${table.tableNumber}`);
-  const total = table.orders.reduce((sum, order) => sum + order.totalAmount, 0);
+  const subtotal = table.orders.reduce((sum, order) => sum + order.totalAmount, 0);
+  const tax = subtotal * 0.08; // 8% tax
+  const total = subtotal + tax;
 
   // Complete these specific orders
   const activeOrderIds = table.orders.map(o => o.id);
@@ -1044,6 +1517,47 @@ export const generateTableBill = async (restaurantId: string, tableId: string) =
     await prisma.order.updateMany({
       where: { id: { in: activeOrderIds } },
       data: { status: OrderStatus.COMPLETED, paymentStatus: PaymentStatus.PAID }
+    });
+  }
+
+  // Complete queue entry if customer was in queue
+  if (table.currentCustomerId) {
+    const queueEntry = await prisma.queue.findFirst({
+      where: {
+        customerId: table.currentCustomerId,
+        tableId,
+        status: QueueStatus.SEATED,
+      },
+    });
+
+    if (queueEntry) {
+      await prisma.queue.update({
+        where: { id: queueEntry.id },
+        data: {
+          status: QueueStatus.COMPLETED,
+          completedAt: new Date(),
+        },
+      });
+      console.log(`[Bill] Queue entry ${queueEntry.id} marked as COMPLETED`);
+    }
+
+    // Notify customer with bill details and redirect instruction
+    emitToUser(getIO(), table.currentCustomerId, 'bill:paid', {
+      redirect: true,
+      tableId,
+      tableNumber: table.tableNumber,
+      subtotal,
+      tax,
+      total,
+      paymentStatus: 'PAID',
+      completedAt: new Date(),
+      orders: table.orders.map(o => ({
+        id: o.id,
+        orderNumber: o.orderNumber,
+        totalAmount: o.totalAmount,
+        items: o.items,
+      })),
+      message: `Bill successfully paid! Total: ₹${total.toFixed(2)}. Thank you for dining with us!`,
     });
   }
 
@@ -1060,6 +1574,8 @@ export const generateTableBill = async (restaurantId: string, tableId: string) =
   // recordActualWaitTime(table.currentCustomerId)... or similar
 
   return {
+    subtotal,
+    tax,
     total,
     orders: table.orders,
     tableNumber: table.tableNumber

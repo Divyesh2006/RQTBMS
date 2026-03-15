@@ -17,9 +17,9 @@ interface ModalProps {
 const sizeClasses = {
   sm: 'max-w-sm',
   md: 'max-w-md',
-  lg: 'max-w-lg',
-  xl: 'max-w-xl',
-  full: 'max-w-4xl',
+  lg: 'max-w-2xl',
+  xl: 'max-w-4xl',
+  full: 'max-w-6xl',
 };
 
 export function Modal({
@@ -54,7 +54,7 @@ export function Modal({
               exit={{ opacity: 0, scale: 0.95, y: 10 }}
               transition={{ duration: 0.2, ease: 'easeOut' }}
               className={cn(
-                'w-full bg-white rounded-2xl shadow-xl overflow-hidden',
+                  'w-full bg-white/97 backdrop-blur-xl rounded-3xl shadow-floating border border-neutral-200/90 overflow-hidden',
                 sizeClasses[size],
                 className
               )}
@@ -62,9 +62,9 @@ export function Modal({
             >
               {/* Header */}
               {(title || showCloseButton) && (
-                <div className="flex items-center justify-between px-6 py-4 border-b border-neutral-100">
+                <div className="flex items-center justify-between px-6 py-4 border-b border-neutral-100/90 bg-gradient-to-r from-white to-neutral-50/60">
                   {title && (
-                    <h2 className="text-xl font-semibold text-neutral-900">
+                    <h2 className="text-xl font-heading font-bold text-neutral-900 tracking-tight">
                       {title}
                     </h2>
                   )}
@@ -80,7 +80,7 @@ export function Modal({
               )}
 
               {/* Content */}
-              <div className={cn("p-6", contentClassName)}>{children}</div>
+              <div className={cn('p-6', contentClassName)}>{children}</div>
             </motion.div>
           </div>
         </Fragment>
@@ -114,7 +114,7 @@ export function ConfirmDialog({
   isLoading = false,
 }: ConfirmDialogProps) {
   const variantClasses = {
-    danger: 'bg-danger hover:bg-danger-dark',
+    danger: 'bg-error hover:bg-error-dark',
     warning: 'bg-warning hover:bg-warning-dark',
     info: 'bg-info hover:bg-info-dark',
   };
@@ -122,12 +122,12 @@ export function ConfirmDialog({
   return (
     <Modal isOpen={isOpen} onClose={onClose} size="sm" showCloseButton={false}>
       <div className="text-center">
-        <h3 className="text-lg font-semibold text-neutral-900 mb-2">{title}</h3>
-        <p className="text-neutral-600 mb-6">{message}</p>
+        <h3 className="text-xl font-heading font-bold text-neutral-900 mb-2 tracking-tight">{title}</h3>
+        <p className="text-neutral-600 mb-6 leading-relaxed">{message}</p>
         <div className="flex gap-3 justify-center">
           <button
             onClick={onClose}
-            className="px-4 py-2 rounded-lg border border-neutral-300 text-neutral-700 hover:bg-neutral-50 transition-colors"
+            className="px-4 py-2 rounded-xl border border-neutral-300 text-neutral-700 hover:bg-neutral-50 transition-colors"
             disabled={isLoading}
           >
             {cancelText}
@@ -135,7 +135,7 @@ export function ConfirmDialog({
           <button
             onClick={onConfirm}
             className={cn(
-              'px-4 py-2 rounded-lg text-white transition-colors',
+              'px-4 py-2 rounded-xl text-white transition-colors',
               variantClasses[variant]
             )}
             disabled={isLoading}

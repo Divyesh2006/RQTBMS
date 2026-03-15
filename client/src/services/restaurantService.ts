@@ -1,4 +1,5 @@
 import api from './api';
+import type { PortionSize } from '@/types';
 
 export const restaurantService = {
   // Dashboard
@@ -52,6 +53,22 @@ export const restaurantService = {
     return response.data;
   },
 
+  createWalkInCustomer: async (
+    restaurantId: string,
+    name: string,
+    phone: string,
+    partySize: number,
+    tableId: string
+  ) => {
+    const response = await api.post(`/restaurant/${restaurantId}/walk-in-customer`, {
+      name,
+      phone,
+      partySize,
+      tableId,
+    });
+    return response.data;
+  },
+
   // Menu
   getMenu: async (restaurantId: string) => {
     const response = await api.get(`/restaurant/${restaurantId}/menu`);
@@ -92,9 +109,19 @@ export const restaurantService = {
       name: string;
       description?: string;
       price: number;
+      portionPrices?: {
+        quarter?: number;
+        half?: number;
+        full?: number;
+      };
       imageUrl?: string;
-      dietaryInfo?: string[];
+      preparationTime?: number;
+      dietaryTags?: string[];
+      allergens?: string[];
       isAvailable?: boolean;
+      isPopular?: boolean;
+      courseType?: string;
+      displayOrder?: number;
     }
   ) => {
     const response = await api.post(`/restaurant/${restaurantId}/menu/items`, data);
@@ -108,9 +135,19 @@ export const restaurantService = {
       name: string;
       description: string;
       price: number;
+      portionPrices: {
+        quarter?: number;
+        half?: number;
+        full?: number;
+      };
       imageUrl: string;
-      dietaryInfo: string[];
+      preparationTime: number;
+      dietaryTags: string[];
+      allergens: string[];
       isAvailable: boolean;
+      isPopular: boolean;
+      courseType: string;
+      displayOrder: number;
     }>
   ) => {
     const response = await api.put(
@@ -208,7 +245,32 @@ export const restaurantService = {
     return response.data;
   },
 
-  createOrder: async (restaurantId: string, tableId: string, items: { menuItemId: string; quantity: number }[]) => {
+  updateOrderItemStatus: async (
+    restaurantId: string,
+    orderId: string,
+    itemId: string,
+    itemStatus: 'PENDING' | 'PREPARING' | 'READY' | 'SERVED'
+  ) => {
+    const response = await api.put(
+      `/restaurant/${restaurantId}/orders/${orderId}/items/${itemId}/status`,
+      { itemStatus }
+    );
+    return response.data;
+  },
+
+  createOrder: async (
+    restaurantId: string,
+    tableId: string,
+    items: {
+      menuItemId: string;
+      quantity: number;
+      customizations?: {
+        portionSize?: PortionSize;
+        [key: string]: any;
+      };
+      notes?: string;
+    }[]
+  ) => {
     const response = await api.post(`/restaurant/${restaurantId}/orders`, { tableId, items });
     return response.data;
   },

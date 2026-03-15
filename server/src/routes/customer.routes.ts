@@ -19,6 +19,9 @@ router.get('/restaurants/:id/menu', customerController.getRestaurantMenu);
 // Protected routes (authentication required)
 router.use(authenticate);
 
+// Recommendations
+router.get('/recommendations', customerController.getMenuRecommendations);
+
 // Queue
 router.post('/queue/join', validate(joinQueueSchema), customerController.joinQueue);
 router.get('/queue/my-status', customerController.getMyQueueStatus);
@@ -34,5 +37,14 @@ router.delete('/bookings/:id', customerController.cancelBooking);
 router.post('/orders', validate(createOrderSchema), customerController.createOrder);
 router.get('/orders', customerController.getOrderHistory);
 router.get('/orders/:id', customerController.getOrderStatus);
+
+// Bill
+router.get('/restaurants/:restaurantId/bill', customerController.getCurrentBill);
+router.get('/bills', customerController.getCompletedBills);
+
+// Notification Preferences
+router.get('/notifications/preferences', customerController.getNotificationPreferences);
+router.patch('/notifications/preferences', customerController.updateNotificationPreferences);
+router.post('/notifications/test-whatsapp', customerController.testWhatsAppConnection);
 
 export default router;

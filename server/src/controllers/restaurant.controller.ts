@@ -5,7 +5,7 @@ import { getWaitTimeAccuracyMetrics } from '../services/waittime.ai.service';
 import { prisma } from '../lib/prisma';
 import { seatingOptimizerService } from '../services/ai/seating-optimizer.service';
 import { retentionService } from '../services/ai/retention.service';
-import { TableStatus } from '@prisma/client';
+import { QueueStatus, TableStatus } from '@prisma/client';
 
 // Get restaurant profile
 export const getRestaurantProfile = async (
@@ -161,6 +161,41 @@ export const updateTableStatus = async (
   }
 };
 
+// Create walk-in customer and seat at table
+export const createWalkInCustomer = async (
+  req: AuthRequest,
+  res: Response,
+  next: NextFunction
+) => {
+  try {
+    const { restaurantId } = req.params;
+    const { name, phone, partySize, tableId } = req.body;
+
+    if (!name || !tableId || !partySize) {
+      return res.status(400).json({
+        success: false,
+        message: 'Name, tableId, and partySize are required',
+      });
+    }
+
+    const result = await restaurantService.createWalkInCustomer(
+      restaurantId,
+      name,
+      phone || `+1${Date.now()}`, // Generate phone if not provided
+      partySize,
+      tableId
+    );
+
+    res.status(201).json({
+      success: true,
+      data: result,
+      message: `Customer "${name}" seated successfully`,
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
 // ==================== MENU MANAGEMENT ====================
 
 export const createMenuCategory = async (
@@ -286,26 +321,93 @@ export const addWalkIn = async (
   try {
     const { restaurantId } = req.params;
     const { name, phone, partySize, specialRequests } = req.body;
-    // Walk-in guests don't have accounts; use the manager's userId as placeholder
-    const managerId = req.user!.userId;
+
+    const activeQueueStatuses = [QueueStatus.WAITING, QueueStatus.NEAR_BY, QueueStatus.CALLED];
+    const normalizedPhone = typeof phone === 'string' ? phone.trim() : '';
+
+    let customer = normalizedPhone
+      ? await prisma.user.findFirst({
+          where: {
+            phone: normalizedPhone,
+            role: 'CUSTOMER',
+          },
+        })
+      : null;
+
+    if (!customer) {
+      const uniqueSuffix = `${Date.now()}${Math.floor(Math.random() * 1000)}`;
+      customer = await prisma.user.create({
+        data: {
+          fullName: name || 'Walk-in Guest',
+          email: `walkin_queue_${uniqueSuffix}@temp.local`,
+          phone: normalizedPhone || `+1${uniqueSuffix}`,
+          role: 'CUSTOMER',
+          passwordHash: 'N/A',
+        },
+      });
+    } else if (name && customer.fullName !== name) {
+      customer = await prisma.user.update({
+        where: { id: customer.id },
+        data: { fullName: name },
+      });
+    }
+
+    const [existingQueue, alreadySeated] = await Promise.all([
+      prisma.queue.findFirst({
+        where: {
+          restaurantId,
+          customerId: customer.id,
+          status: { in: activeQueueStatuses },
+        },
+      }),
+      prisma.table.findFirst({
+        where: {
+          restaurantId,
+          currentCustomerId: customer.id,
+          status: TableStatus.OCCUPIED,
+        },
+        select: { tableNumber: true },
+      }),
+    ]);
+
+    if (existingQueue) {
+      return res.status(400).json({
+        success: false,
+        message: `${customer.fullName} is already in the active queue.`,
+      });
+    }
+
+    if (alreadySeated) {
+      return res.status(400).json({
+        success: false,
+        message: `${customer.fullName} is already seated at table ${alreadySeated.tableNumber}.`,
+      });
+    }
+
     const lastInQueue = await prisma.queue.findFirst({
-      where: { restaurantId, status: 'WAITING' },
+      where: {
+        restaurantId,
+        status: { in: activeQueueStatuses },
+      },
       orderBy: { queuePosition: 'desc' },
     });
+
     const queuePosition = (lastInQueue?.queuePosition || 0) + 1;
-    const guestNote = `Walk-in: ${name}${phone ? ` (${phone})` : ''}${specialRequests ? ` - ${specialRequests}` : ''}`;
+    const guestNote = `Walk-in: ${name}${normalizedPhone ? ` (${normalizedPhone})` : ''}${specialRequests ? ` - ${specialRequests}` : ''}`;
+
     const queueEntry = await prisma.queue.create({
       data: {
         restaurantId,
-        customerId: managerId,
+        customerId: customer.id,
         queuePosition,
         partySize: partySize || 1,
         specialRequests: guestNote,
-        status: 'WAITING',
+        status: QueueStatus.WAITING,
         join_channel: 'WALK_IN',
         estimatedWaitTime: queuePosition * 15,
       },
     });
+
     res.status(201).json({ success: true, data: queueEntry });
   } catch (error) {
     next(error);
@@ -454,13 +556,16 @@ export const getOrders = async (
 ) => {
   try {
     const { restaurantId } = req.params;
-    const { status, tableId } = req.query;
+    const { status, tableId, limit } = req.query;
+    console.log('[Controller] getOrders params:', { restaurantId, status, tableId, limit });
     const orders = await restaurantService.getOrders(restaurantId, {
       status: status as any,
       tableId: tableId as string,
+      limit: limit ? parseInt(limit as string) : undefined,
     });
     res.json({ success: true, data: orders });
   } catch (error) {
+    console.error('[Controller] getOrders error:', error);
     next(error);
   }
 };
@@ -475,6 +580,21 @@ export const updateOrderStatus = async (
     const { status } = req.body;
     const order = await restaurantService.updateOrderStatus(orderId, status);
     res.json({ success: true, data: order });
+  } catch (error) {
+    next(error);
+  }
+};
+
+export const updateOrderItemStatus = async (
+  req: AuthRequest,
+  res: Response,
+  next: NextFunction
+) => {
+  try {
+    const { orderId, itemId } = req.params;
+    const { itemStatus } = req.body;
+    const item = await restaurantService.updateOrderItemStatus(orderId, itemId, itemStatus);
+    res.json({ success: true, data: item });
   } catch (error) {
     next(error);
   }

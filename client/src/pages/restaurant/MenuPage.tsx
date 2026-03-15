@@ -1,32 +1,130 @@
-import { useState, useEffect } from 'react';
-import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
-import { motion, AnimatePresence } from 'framer-motion';
+import { useEffect, useMemo, useState } from 'react';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { AnimatePresence, motion } from 'framer-motion';
 import {
-  Plus,
-  Edit2,
-  Trash2,
+  CheckCircle2,
   ChefHat,
-  Eye,
-  EyeOff,
-  GripVertical,
   ChevronDown,
   ChevronUp,
+  Clock3,
+  Download,
+  Edit2,
+  Plus,
+  Search,
+  Sparkles,
+  Trash2,
+  X,
 } from 'lucide-react';
+import toast from 'react-hot-toast';
+
 import {
+  Badge,
   Button,
   Card,
   CardContent,
-  CardHeader,
-  CardTitle,
-  Modal,
   Input,
-  Badge,
-  DietaryTag,
+  Modal,
   Skeleton,
 } from '@/components/ui';
 import { restaurantService } from '@/services/restaurantService';
 import { useAuthStore } from '@/store/authStore';
-import type { MenuItem, MenuCategory } from '@/types';
+import type { MenuCategory, MenuItem, PortionPrices } from '@/types';
+import { cn } from '@/utils/cn';
+
+type PortionKey = 'quarter' | 'half' | 'full';
+type PortionDraft = Record<PortionKey, number | ''>;
+
+const portionOptions: Array<{ key: PortionKey; label: string }> = [
+  { key: 'quarter', label: 'Quarter' },
+  { key: 'half', label: 'Half' },
+  { key: 'full', label: 'Full' },
+];
+
+const emptyPortionDraft = (): PortionDraft => ({
+  quarter: '',
+  half: '',
+  full: '',
+});
+
+const toPortionDraft = (portionPrices?: PortionPrices | null): PortionDraft => ({
+  quarter:
+    typeof portionPrices?.quarter === 'number' ? portionPrices.quarter : '',
+  half: typeof portionPrices?.half === 'number' ? portionPrices.half : '',
+  full: typeof portionPrices?.full === 'number' ? portionPrices.full : '',
+});
+
+const getPrimaryItemPrice = (item: MenuItem) =>
+  item.portionPrices?.full ?? item.portionPrices?.half ?? item.portionPrices?.quarter ?? item.price;
+
+const formatCurrency = (value: number) => `${'\u20B9'} ${value.toFixed(2)}`;
+
+const getPortionLabel = (item: MenuItem) => {
+  const parts = portionOptions
+    .map(({ key, label }) => {
+      const value = item.portionPrices?.[key];
+      if (typeof value !== 'number') return null;
+      return `${label}: ${formatCurrency(value)}`;
+    })
+    .filter(Boolean) as string[];
+
+  return parts;
+};
+
+type AddMenuItemPayload = {
+  categoryId: string;
+  name: string;
+  description?: string;
+  price: number;
+  portionPrices?: PortionPrices;
+  imageUrl?: string;
+  preparationTime?: number;
+  dietaryTags?: string[];
+  allergens?: string[];
+  isAvailable?: boolean;
+  isPopular?: boolean;
+};
+
+type EditorMode = 'create' | 'edit';
+
+type DisplayMenuItem = MenuItem & {
+  categoryName: string;
+};
+
+type MenuEditorDraft = {
+  id?: string;
+  categoryId: string;
+  name: string;
+  description: string;
+  price: number | '';
+  portionPrices: PortionDraft;
+  imageUrl: string;
+  preparationTime: number | '';
+  dietaryTags: string[];
+  allergens: string[];
+  isAvailable: boolean;
+  isPopular: boolean;
+  nutritionNotes: string;
+  addonNotes: string;
+};
+
+const dietaryOptions = ['vegetarian', 'vegan', 'gluten-free', 'dairy-free', 'spicy'];
+const allergenOptions = ['nuts', 'dairy', 'gluten', 'soy', 'shellfish', 'eggs'];
+
+const createEmptyDraft = (categoryId: string): MenuEditorDraft => ({
+  categoryId,
+  name: '',
+  description: '',
+  price: '',
+  portionPrices: emptyPortionDraft(),
+  imageUrl: '',
+  preparationTime: '',
+  dietaryTags: [],
+  allergens: [],
+  isAvailable: true,
+  isPopular: false,
+  nutritionNotes: '',
+  addonNotes: '',
+});
 
 export function MenuPage() {
   const user = useAuthStore((state) => state.user);
@@ -34,21 +132,19 @@ export function MenuPage() {
   const queryClient = useQueryClient();
 
   const [showAddCategory, setShowAddCategory] = useState(false);
-  const [showAddItem, setShowAddItem] = useState(false);
-  const [selectedCategory, setSelectedCategory] = useState<string | null>(null);
-  const [editingItem, setEditingItem] = useState<MenuItem | null>(null);
-  const [expandedCategories, setExpandedCategories] = useState<Set<string>>(new Set());
-  const [hasInitializedExpanded, setHasInitializedExpanded] = useState(false);
-  const [deleteConfirm, setDeleteConfirm] = useState<{ show: boolean; item: MenuItem | null }>({ show: false, item: null });
+  const [showEditor, setShowEditor] = useState(false);
+  const [editorMode, setEditorMode] = useState<EditorMode>('create');
+  const [selectedCategory, setSelectedCategory] = useState<'all' | string>('all');
+  const [categorySearch, setCategorySearch] = useState('');
+  const [showNutritionPanel, setShowNutritionPanel] = useState(false);
+  const [showAddonsPanel, setShowAddonsPanel] = useState(false);
+  const [deleteConfirm, setDeleteConfirm] = useState<{ show: boolean; item: DisplayMenuItem | null }>({
+    show: false,
+    item: null,
+  });
 
   const [newCategory, setNewCategory] = useState({ name: '', description: '' });
-  const [newItem, setNewItem] = useState<Partial<MenuItem>>({
-    name: '',
-    description: '',
-    price: undefined,
-    dietaryInfo: [],
-    isAvailable: true,
-  });
+  const [editorDraft, setEditorDraft] = useState<MenuEditorDraft>(createEmptyDraft(''));
 
   const { data: menu, isLoading } = useQuery({
     queryKey: ['menu', restaurantId],
@@ -56,538 +152,982 @@ export function MenuPage() {
     enabled: !!restaurantId,
   });
 
+  const categories: MenuCategory[] = menu?.data || [];
+
+  const totalItems = useMemo(
+    () => categories.reduce((count, category) => count + (category.items?.length || 0), 0),
+    [categories]
+  );
+
+  const filteredCategories = useMemo(() => {
+    const q = categorySearch.trim().toLowerCase();
+    if (!q) return categories;
+    return categories.filter((category) => {
+      return (
+        category.name.toLowerCase().includes(q) ||
+        category.description?.toLowerCase().includes(q)
+      );
+    });
+  }, [categories, categorySearch]);
+
+  const allItems = useMemo<DisplayMenuItem[]>(() => {
+    return categories.flatMap((category) => {
+      return (category.items || []).map((item) => ({
+        ...item,
+        categoryName: category.name,
+      }));
+    });
+  }, [categories]);
+
+  const visibleItems = useMemo(() => {
+    if (selectedCategory === 'all') return allItems;
+    return allItems.filter((item) => item.categoryId === selectedCategory);
+  }, [allItems, selectedCategory]);
+
+  const activeCategoryName = useMemo(() => {
+    if (selectedCategory === 'all') return 'All Items';
+    return categories.find((category) => category.id === selectedCategory)?.name || 'Category';
+  }, [categories, selectedCategory]);
+
+  useEffect(() => {
+    if (categories.length === 0) {
+      setSelectedCategory('all');
+      return;
+    }
+
+    if (selectedCategory !== 'all' && !categories.some((category) => category.id === selectedCategory)) {
+      setSelectedCategory('all');
+    }
+  }, [categories, selectedCategory]);
+
   const addCategoryMutation = useMutation({
-    mutationFn: (data: { name: string; description?: string }) =>
-      restaurantService.addCategory(restaurantId!, data),
+    mutationFn: (data: { name: string; description?: string }) => {
+      return restaurantService.addCategory(restaurantId!, data);
+    },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['menu', restaurantId] });
       setShowAddCategory(false);
       setNewCategory({ name: '', description: '' });
+      toast.success('Category created');
+    },
+    onError: (error: any) => {
+      const message = error?.response?.data?.message || 'Unable to create category';
+      toast.error(message);
     },
   });
 
   const addItemMutation = useMutation({
-    mutationFn: (data: Partial<MenuItem> & { categoryId: string }) =>
-      restaurantService.addMenuItem(restaurantId!, data),
+    mutationFn: (data: AddMenuItemPayload) => {
+      return restaurantService.addMenuItem(restaurantId!, data);
+    },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['menu', restaurantId] });
-      setShowAddItem(false);
-      setNewItem({
-        name: '',
-        description: '',
-        price: undefined,
-        dietaryInfo: [],
-        isAvailable: true,
-      });
+      setShowEditor(false);
+      toast.success('Menu item added');
+    },
+    onError: (error: any) => {
+      const message = error?.response?.data?.message || 'Unable to add menu item';
+      toast.error(message);
     },
   });
 
   const updateItemMutation = useMutation({
-    mutationFn: ({ itemId, data }: { itemId: string; data: Partial<MenuItem> }) =>
-      restaurantService.updateMenuItem(restaurantId!, itemId, data),
+    mutationFn: ({ itemId, data }: { itemId: string; data: Partial<AddMenuItemPayload> }) => {
+      return restaurantService.updateMenuItem(restaurantId!, itemId, data);
+    },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['menu', restaurantId] });
-      setEditingItem(null);
+      setShowEditor(false);
+      toast.success('Menu item updated');
+    },
+    onError: (error: any) => {
+      const message = error?.response?.data?.message || 'Unable to update menu item';
+      toast.error(message);
     },
   });
 
   const deleteItemMutation = useMutation({
-    mutationFn: (itemId: string) =>
-      restaurantService.deleteMenuItem(restaurantId!, itemId),
+    mutationFn: (itemId: string) => {
+      return restaurantService.deleteMenuItem(restaurantId!, itemId);
+    },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['menu', restaurantId] });
       setDeleteConfirm({ show: false, item: null });
-      // Success - item and associated orders deleted
+      toast.success('Menu item deleted');
     },
     onError: (error: any) => {
-      const message = error?.response?.data?.message || 'Failed to delete menu item';
-      alert(`Error: ${message}`);
+      const message = error?.response?.data?.message || 'Unable to delete menu item';
+      toast.error(message);
       setDeleteConfirm({ show: false, item: null });
     },
   });
 
-  const toggleItemAvailability = (item: MenuItem) => {
+  const openCreateEditor = () => {
+    if (categories.length === 0) {
+      toast.error('Create a category first');
+      setShowAddCategory(true);
+      return;
+    }
+
+    const categoryId = selectedCategory === 'all' ? categories[0].id : selectedCategory;
+    setEditorMode('create');
+    setEditorDraft(createEmptyDraft(categoryId));
+    setShowNutritionPanel(false);
+    setShowAddonsPanel(false);
+    setShowEditor(true);
+  };
+
+  const openEditEditor = (item: DisplayMenuItem) => {
+    setEditorMode('edit');
+    setEditorDraft({
+      id: item.id,
+      categoryId: item.categoryId,
+      name: item.name,
+      description: item.description || '',
+      price: item.price,
+      portionPrices: toPortionDraft(item.portionPrices),
+      imageUrl: item.imageUrl || '',
+      preparationTime: item.preparationTime ?? '',
+      dietaryTags: item.dietaryTags || [],
+      allergens: item.allergens || [],
+      isAvailable: item.isAvailable,
+      isPopular: item.isPopular,
+      nutritionNotes: '',
+      addonNotes: '',
+    });
+    setShowNutritionPanel(false);
+    setShowAddonsPanel(false);
+    setShowEditor(true);
+  };
+
+  const handleEditorClose = () => {
+    setShowEditor(false);
+  };
+
+  const toggleValue = (
+    field: 'dietaryTags' | 'allergens',
+    value: string
+  ) => {
+    setEditorDraft((prev) => {
+      const current = prev[field] || [];
+      const next = current.includes(value)
+        ? current.filter((entry) => entry !== value)
+        : [...current, value];
+      return { ...prev, [field]: next };
+    });
+  };
+
+  const submitEditor = (event: React.FormEvent) => {
+    event.preventDefault();
+
+    const name = editorDraft.name.trim();
+    const typedPrice =
+      editorDraft.price === '' ? undefined : Number(editorDraft.price);
+
+    let hasInvalidPortionPrice = false;
+    const portionPrices = portionOptions.reduce<PortionPrices>((acc, { key }) => {
+      const value = editorDraft.portionPrices[key];
+      if (value === '') {
+        return acc;
+      }
+
+      const numeric = Number(value);
+      if (!Number.isFinite(numeric) || numeric < 0) {
+        hasInvalidPortionPrice = true;
+        return acc;
+      }
+
+      acc[key] = numeric;
+      return acc;
+    }, {});
+
+    const hasPortionPrices = Object.keys(portionPrices).length > 0;
+
+    if (!name) {
+      toast.error('Item name is required');
+      return;
+    }
+
+    if (typedPrice !== undefined && (!Number.isFinite(typedPrice) || typedPrice < 0)) {
+      toast.error('Price must be a valid non-negative number');
+      return;
+    }
+
+    if (hasInvalidPortionPrice) {
+      toast.error('Each portion price must be a valid non-negative number');
+      return;
+    }
+
+    if (typedPrice === undefined && !hasPortionPrices) {
+      toast.error('Add a default price or at least one portion price');
+      return;
+    }
+
+    let resolvedPrice = typedPrice;
+    if (resolvedPrice === undefined) {
+      resolvedPrice =
+        portionPrices.full ?? portionPrices.half ?? portionPrices.quarter;
+    }
+
+    if (resolvedPrice === undefined) {
+      toast.error('Unable to determine a valid price');
+      return;
+    }
+
+    if (!editorDraft.categoryId) {
+      toast.error('Select a category');
+      return;
+    }
+
+    const payload: AddMenuItemPayload = {
+      categoryId: editorDraft.categoryId,
+      name,
+      description: editorDraft.description.trim() || undefined,
+      price: resolvedPrice,
+      portionPrices: hasPortionPrices ? portionPrices : undefined,
+      imageUrl: editorDraft.imageUrl.trim() || undefined,
+      preparationTime:
+        editorDraft.preparationTime === ''
+          ? undefined
+          : Number(editorDraft.preparationTime),
+      dietaryTags: editorDraft.dietaryTags,
+      allergens: editorDraft.allergens,
+      isAvailable: editorDraft.isAvailable,
+      isPopular: editorDraft.isPopular,
+    };
+
+    if (editorMode === 'edit' && editorDraft.id) {
+      const { categoryId, ...updatePayload } = payload;
+      updateItemMutation.mutate({
+        itemId: editorDraft.id,
+        data: updatePayload,
+      });
+      return;
+    }
+
+    addItemMutation.mutate(payload);
+  };
+
+  const toggleAvailability = (item: DisplayMenuItem) => {
     updateItemMutation.mutate({
       itemId: item.id,
       data: { isAvailable: !item.isAvailable },
     });
   };
 
-  const toggleCategory = (categoryId: string) => {
-    setExpandedCategories((prev) => {
-      const next = new Set(prev);
-      if (next.has(categoryId)) {
-        next.delete(categoryId);
-      } else {
-        next.add(categoryId);
-      }
-      return next;
+  const exportMenu = () => {
+    if (categories.length === 0) {
+      toast.error('No menu items to export');
+      return;
+    }
+
+    const fileName = `menu-${restaurantId || 'restaurant'}-${new Date().toISOString().slice(0, 10)}.json`;
+    const blob = new Blob([JSON.stringify(categories, null, 2)], {
+      type: 'application/json',
     });
+    const url = URL.createObjectURL(blob);
+    const anchor = document.createElement('a');
+    anchor.href = url;
+    anchor.download = fileName;
+    document.body.appendChild(anchor);
+    anchor.click();
+    document.body.removeChild(anchor);
+    URL.revokeObjectURL(url);
+    toast.success('Menu exported');
   };
 
-  const categories: MenuCategory[] = menu?.data || [];
-  const dietaryOptions = ['vegetarian', 'vegan', 'gluten-free', 'dairy-free', 'spicy'];
-
-  // Auto-expand all categories when they first load
-  useEffect(() => {
-    if (!hasInitializedExpanded && categories.length > 0) {
-      setExpandedCategories(new Set(categories.map(c => c.id)));
-      setHasInitializedExpanded(true);
-    }
-  }, [categories, hasInitializedExpanded]);
+  const currentCategoryLabel =
+    categories.find((category) => category.id === editorDraft.categoryId)?.name || 'Menu Item';
 
   if (isLoading) {
     return (
       <div className="space-y-6">
         <div className="flex items-center justify-between">
-          <Skeleton className="h-8 w-48" />
+          <Skeleton className="h-9 w-56" />
           <div className="flex gap-2">
-            <Skeleton className="h-10 w-32" />
-            <Skeleton className="h-10 w-32" />
+            <Skeleton className="h-11 w-32" />
+            <Skeleton className="h-11 w-36" />
           </div>
         </div>
-        {[...Array(3)].map((_, i) => (
-          <Skeleton key={i} className="h-48 rounded-xl" />
-        ))}
+        <div className="grid gap-6 lg:grid-cols-[260px_1fr]">
+          <Skeleton className="h-[520px] rounded-2xl" />
+          <Skeleton className="h-[520px] rounded-2xl" />
+        </div>
       </div>
     );
   }
 
   return (
     <div className="space-y-6">
-      {/* Header */}
-      <div className="flex items-center justify-between">
+      <div className="flex flex-col gap-4 md:flex-row md:items-center md:justify-between">
         <div>
-          <h1 className="text-2xl font-heading font-bold text-neutral-900">
+          <h1 className="text-3xl font-heading font-extrabold text-neutral-900 tracking-tight">
             Menu Management
           </h1>
-          <p className="text-neutral-600">
-            {categories.reduce((acc, c) => acc + (c.items?.length || 0), 0)} items
-            across {categories.length} categories
+          <p className="text-neutral-600 mt-1">
+            {totalItems} items across {categories.length} categories
           </p>
         </div>
         <div className="flex gap-2">
-          <Button
-            variant="outline"
-            onClick={() => setShowAddCategory(true)}
-            leftIcon={<Plus className="w-4 h-4" />}
-          >
-            Add Category
+          <Button variant="outline" onClick={exportMenu} leftIcon={<Download className="w-4 h-4" />}>
+            Export Menu
           </Button>
-          <Button
-            onClick={() => {
-              if (categories.length > 0) {
-                setSelectedCategory(categories[0].id);
-                setShowAddItem(true);
-              }
-            }}
-            disabled={categories.length === 0}
-            leftIcon={<Plus className="w-4 h-4" />}
-          >
-            Add Item
+          <Button onClick={openCreateEditor} leftIcon={<Plus className="w-4 h-4" />}>
+            New Menu Item
           </Button>
         </div>
       </div>
 
-      {/* Categories */}
       {categories.length === 0 ? (
-        <Card>
-          <CardContent className="py-12 text-center">
-            <ChefHat className="w-16 h-16 text-neutral-300 mx-auto mb-4" />
-            <h2 className="text-xl font-semibold text-neutral-900 mb-2">
-              No menu items yet
-            </h2>
-            <p className="text-neutral-600 mb-6">
-              Start by creating a category, then add menu items
+        <Card className="border-neutral-200">
+          <CardContent className="py-16 text-center">
+            <ChefHat className="w-14 h-14 text-neutral-300 mx-auto mb-4" />
+            <h2 className="text-xl font-bold text-neutral-900">No categories yet</h2>
+            <p className="text-neutral-600 mt-2 mb-6">
+              Create your first category to start building the menu.
             </p>
-            <Button
-              onClick={() => setShowAddCategory(true)}
-              leftIcon={<Plus className="w-4 h-4" />}
-            >
-              Create First Category
+            <Button onClick={() => setShowAddCategory(true)} leftIcon={<Plus className="w-4 h-4" />}>
+              Add Category
             </Button>
           </CardContent>
         </Card>
       ) : (
-        <div className="space-y-4">
-          {categories.map((category) => (
-            <Card key={category.id}>
-              <CardHeader
-                className="cursor-pointer hover:bg-neutral-50 transition-colors"
-                onClick={() => toggleCategory(category.id)}
-              >
-                <div className="flex items-center justify-between">
-                  <div className="flex items-center gap-3">
-                    <GripVertical className="w-5 h-5 text-neutral-400" />
-                    <div>
-                      <CardTitle>{category.name}</CardTitle>
-                      {category.description && (
-                        <p className="text-sm text-neutral-500 mt-1">
-                          {category.description}
-                        </p>
-                      )}
-                    </div>
-                    <Badge>{category.items?.length || 0} items</Badge>
-                  </div>
-                  {expandedCategories.has(category.id) ? (
-                    <ChevronUp className="w-5 h-5 text-neutral-400" />
-                  ) : (
-                    <ChevronDown className="w-5 h-5 text-neutral-400" />
+        <div className="grid gap-6 lg:grid-cols-[260px_1fr]">
+          <Card className="h-fit border-neutral-200">
+            <CardContent className="p-4 space-y-4">
+              <div className="relative">
+                <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-neutral-400" />
+                <input
+                  value={categorySearch}
+                  onChange={(event) => setCategorySearch(event.target.value)}
+                  placeholder="Search categories"
+                  className="w-full h-10 rounded-xl border border-neutral-200 bg-white pl-9 pr-3 text-sm focus:outline-none focus:ring-2 focus:ring-primary/30"
+                />
+              </div>
+
+              <div className="space-y-1">
+                <button
+                  className={cn(
+                    'w-full rounded-xl px-3 py-2 text-left text-sm font-semibold transition-colors',
+                    selectedCategory === 'all'
+                      ? 'bg-primary text-white'
+                      : 'text-neutral-700 hover:bg-neutral-100'
                   )}
-                </div>
-              </CardHeader>
+                  onClick={() => setSelectedCategory('all')}
+                >
+                  <span>All Items</span>
+                  <span className={cn('float-right text-xs', selectedCategory === 'all' ? 'text-white/90' : 'text-neutral-400')}>
+                    {totalItems}
+                  </span>
+                </button>
 
-              <AnimatePresence>
-                {expandedCategories.has(category.id) && (
-                  <motion.div
-                    initial={{ height: 0, opacity: 0 }}
-                    animate={{ height: 'auto', opacity: 1 }}
-                    exit={{ height: 0, opacity: 0 }}
-                    transition={{ duration: 0.2 }}
-                  >
-                    <CardContent className="border-t border-neutral-100">
-                      <div className="space-y-3 pt-4">
-                        {category.items?.map((item) => (
-                          <div
-                            key={item.id}
-                            className={`flex items-center gap-4 p-3 rounded-lg border ${
-                              item.isAvailable
-                                ? 'border-neutral-200 bg-white'
-                                : 'border-neutral-100 bg-neutral-50 opacity-60'
-                            }`}
-                          >
-                            <GripVertical className="w-5 h-5 text-neutral-400 flex-shrink-0" />
+                {filteredCategories.map((category) => {
+                  const isActive = selectedCategory === category.id;
+                  return (
+                    <button
+                      key={category.id}
+                      className={cn(
+                        'w-full rounded-xl px-3 py-2 text-left text-sm font-semibold transition-colors',
+                        isActive ? 'bg-primary text-white' : 'text-neutral-700 hover:bg-neutral-100'
+                      )}
+                      onClick={() => setSelectedCategory(category.id)}
+                    >
+                      <span className="truncate inline-block max-w-[170px] align-middle">{category.name}</span>
+                      <span className={cn('float-right text-xs', isActive ? 'text-white/90' : 'text-neutral-400')}>
+                        {category.items?.length || 0}
+                      </span>
+                    </button>
+                  );
+                })}
 
-                            {item.imageUrl ? (
-                              <img
-                                src={item.imageUrl}
-                                alt={item.name}
-                                className="w-16 h-16 rounded-lg object-cover flex-shrink-0"
-                              />
-                            ) : (
-                              <div className="w-16 h-16 rounded-lg bg-neutral-100 flex items-center justify-center flex-shrink-0">
-                                <ChefHat className="w-6 h-6 text-neutral-300" />
-                              </div>
-                            )}
+                {filteredCategories.length === 0 && (
+                  <p className="text-xs text-neutral-500 px-2 py-3">No categories match this search.</p>
+                )}
+              </div>
 
-                            <div className="flex-1 min-w-0">
-                              <div className="flex items-center gap-2 mb-1">
-                                <h4 className="font-medium text-neutral-900">
-                                  {item.name}
-                                </h4>
-                                {item.dietaryInfo?.map((diet) => (
-                                  <DietaryTag key={diet} type={diet} />
-                                ))}
-                              </div>
-                              <p className="text-sm text-neutral-500 line-clamp-1">
-                                {item.description}
-                              </p>
-                            </div>
+              <Button
+                fullWidth
+                variant="outline"
+                size="sm"
+                leftIcon={<Plus className="w-4 h-4" />}
+                onClick={() => setShowAddCategory(true)}
+              >
+                Add Category
+              </Button>
+            </CardContent>
+          </Card>
 
-                            <span className="font-semibold text-primary flex-shrink-0">
-                              ₹{item.price.toFixed(2)}
-                            </span>
+          <div className="space-y-4">
+            <div className="rounded-2xl border border-neutral-200 bg-white p-4 flex items-center justify-between">
+              <div>
+                <p className="text-xs uppercase tracking-[0.12em] font-bold text-neutral-400">Category View</p>
+                <h2 className="text-2xl font-heading font-black text-neutral-900 mt-1">{activeCategoryName}</h2>
+              </div>
+              <Badge variant="secondary" className="font-bold">
+                {visibleItems.length} visible
+              </Badge>
+            </div>
 
-                            <div className="flex items-center gap-2 flex-shrink-0">
-                              <button
-                                onClick={() => toggleItemAvailability(item)}
-                                className={`p-2 rounded-lg transition-colors ${
-                                  item.isAvailable
-                                    ? 'text-success hover:bg-success/10'
-                                    : 'text-neutral-400 hover:bg-neutral-100'
-                                }`}
-                                title={
-                                  item.isAvailable
-                                    ? 'Mark as unavailable'
-                                    : 'Mark as available'
-                                }
-                              >
-                                {item.isAvailable ? (
-                                  <Eye className="w-5 h-5" />
-                                ) : (
-                                  <EyeOff className="w-5 h-5" />
-                                )}
-                              </button>
-                              <button
-                                onClick={() => setEditingItem(item)}
-                                className="p-2 rounded-lg text-neutral-400 hover:text-primary hover:bg-primary/10 transition-colors"
-                              >
-                                <Edit2 className="w-5 h-5" />
-                              </button>
-                              <button
-                                onClick={() => setDeleteConfirm({ show: true, item })}
-                                className="p-2 rounded-lg text-neutral-400 hover:text-error hover:bg-error/10 transition-colors"
-                              >
-                                <Trash2 className="w-5 h-5" />
-                              </button>
-                            </div>
+            {visibleItems.length === 0 ? (
+              <Card className="border-neutral-200">
+                <CardContent className="py-16 text-center">
+                  <ChefHat className="w-12 h-12 text-neutral-300 mx-auto mb-4" />
+                  <h3 className="text-lg font-semibold text-neutral-900">No items in this view</h3>
+                  <p className="text-sm text-neutral-600 mt-2 mb-5">
+                    Add an item to start building your menu collection.
+                  </p>
+                  <Button onClick={openCreateEditor} leftIcon={<Plus className="w-4 h-4" />}>
+                    Add Menu Item
+                  </Button>
+                </CardContent>
+              </Card>
+            ) : (
+              <div className="grid gap-4 md:grid-cols-2">
+                {visibleItems.map((item) => {
+                  const prep = item.preparationTime ?? 0;
+                  const primaryPrice = getPrimaryItemPrice(item);
+                  const portionBreakdown = getPortionLabel(item);
+                  return (
+                    <motion.article
+                      key={item.id}
+                      layout
+                      initial={{ opacity: 0, y: 10 }}
+                      animate={{ opacity: 1, y: 0 }}
+                      className="overflow-hidden rounded-2xl border border-neutral-200 bg-white shadow-sm"
+                    >
+                      <div className="relative h-44 bg-neutral-100">
+                        {item.imageUrl ? (
+                          <img
+                            src={item.imageUrl}
+                            alt={item.name}
+                            className="h-full w-full object-cover"
+                          />
+                        ) : (
+                          <div className="h-full w-full bg-gradient-to-br from-neutral-100 via-neutral-200 to-neutral-100 flex items-center justify-center">
+                            <ChefHat className="w-8 h-8 text-neutral-400" />
                           </div>
-                        ))}
+                        )}
+
+                        <div className="absolute left-3 top-3 flex flex-wrap items-center gap-2">
+                          {item.isPopular && (
+                            <Badge variant="secondary" className="bg-accent-100 text-accent-800 border-accent-200">
+                              <Sparkles className="w-3 h-3 mr-1" />
+                              AI Recommended
+                            </Badge>
+                          )}
+                          <Badge variant="default" className="bg-white/90 text-neutral-700 border-neutral-200">
+                            {item.categoryName}
+                          </Badge>
+                        </div>
 
                         <button
-                          onClick={() => {
-                            setSelectedCategory(category.id);
-                            setShowAddItem(true);
-                          }}
-                          className="w-full p-3 border-2 border-dashed border-neutral-200 rounded-lg text-neutral-500 hover:border-primary hover:text-primary transition-colors flex items-center justify-center gap-2"
+                          className="absolute right-3 top-3 h-9 w-9 rounded-xl bg-white/90 border border-neutral-200 flex items-center justify-center text-neutral-600 hover:text-primary hover:border-primary/40 transition-colors"
+                          onClick={() => openEditEditor(item)}
+                          type="button"
                         >
-                          <Plus className="w-4 h-4" />
-                          Add Item to {category.name}
+                          <Edit2 className="w-4 h-4" />
                         </button>
                       </div>
-                    </CardContent>
-                  </motion.div>
-                )}
-              </AnimatePresence>
-            </Card>
-          ))}
+
+                      <div className="p-4 space-y-3">
+                        <div className="flex items-start justify-between gap-3">
+                          <h3 className="font-bold text-lg text-neutral-900 leading-tight">{item.name}</h3>
+                          <span className="font-black text-primary text-lg whitespace-nowrap">{formatCurrency(primaryPrice)}</span>
+                        </div>
+
+                        <p className="text-sm text-neutral-600 leading-relaxed min-h-[40px]">
+                          {item.description || 'No description provided.'}
+                        </p>
+
+                        {portionBreakdown.length > 0 && (
+                          <div className="rounded-lg border border-neutral-200 bg-neutral-50 px-2.5 py-2 text-xs font-semibold text-neutral-600">
+                            {portionBreakdown.join(' | ')}
+                          </div>
+                        )}
+
+                        <div className="flex flex-wrap gap-1.5">
+                          {(item.dietaryTags || []).slice(0, 3).map((tag) => (
+                            <Badge key={tag} variant="default" size="sm" className="capitalize">
+                              {tag}
+                            </Badge>
+                          ))}
+                        </div>
+
+                        <div className="flex items-center justify-between text-xs font-semibold text-neutral-500">
+                          <div className="flex items-center gap-1">
+                            <Clock3 className="w-3.5 h-3.5" />
+                            <span>{prep}m Prep</span>
+                          </div>
+                          <div className="flex items-center gap-1">
+                            <CheckCircle2 className={cn('w-3.5 h-3.5', item.isAvailable ? 'text-success' : 'text-neutral-400')} />
+                            <span>{item.isAvailable ? 'Available' : 'Unavailable'}</span>
+                          </div>
+                        </div>
+
+                        <div className="flex gap-2 pt-1">
+                          <Button variant="ghost" size="sm" className="flex-1" onClick={() => openEditEditor(item)}>
+                            Edit
+                          </Button>
+                          <Button
+                            variant="outline"
+                            size="sm"
+                            className="flex-1"
+                            onClick={() => toggleAvailability(item)}
+                            isLoading={updateItemMutation.isPending}
+                          >
+                            {item.isAvailable ? 'Hide' : 'Show'}
+                          </Button>
+                          <Button
+                            variant="ghost"
+                            size="icon-sm"
+                            className="text-error hover:bg-error/10 hover:text-error"
+                            onClick={() => setDeleteConfirm({ show: true, item })}
+                          >
+                            <Trash2 className="w-4 h-4" />
+                          </Button>
+                        </div>
+                      </div>
+                    </motion.article>
+                  );
+                })}
+              </div>
+            )}
+          </div>
         </div>
       )}
 
-      {/* Add Category Modal */}
       <Modal
         isOpen={showAddCategory}
         onClose={() => setShowAddCategory(false)}
         title="Add Category"
+        size="md"
       >
         <form
-          onSubmit={(e) => {
-            e.preventDefault();
-            addCategoryMutation.mutate(newCategory);
-          }}
           className="space-y-4"
+          onSubmit={(event) => {
+            event.preventDefault();
+            const categoryName = newCategory.name.trim();
+            if (!categoryName) {
+              toast.error('Category name is required');
+              return;
+            }
+            addCategoryMutation.mutate({
+              name: categoryName,
+              description: newCategory.description.trim() || undefined,
+            });
+          }}
         >
           <Input
             label="Category Name"
             value={newCategory.name}
-            onChange={(e) => setNewCategory({ ...newCategory, name: e.target.value })}
-            placeholder="e.g., Appetizers, Main Course"
+            onChange={(event) => setNewCategory((prev) => ({ ...prev, name: event.target.value }))}
+            placeholder="e.g., Starters, Signature Dishes"
             required
           />
           <div>
-            <label className="block text-sm font-medium text-neutral-700 mb-2">
-              Description (Optional)
-            </label>
+            <label className="block text-sm font-semibold text-neutral-700 mb-2">Description (Optional)</label>
             <textarea
               value={newCategory.description}
-              onChange={(e) =>
-                setNewCategory({ ...newCategory, description: e.target.value })
-              }
-              placeholder="Brief description of this category"
-              rows={2}
-              className="w-full px-4 py-3 bg-white border border-neutral-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-primary resize-none"
+              onChange={(event) => setNewCategory((prev) => ({ ...prev, description: event.target.value }))}
+              rows={3}
+              placeholder="Short category description"
+              className="w-full rounded-xl border border-neutral-200 bg-white px-3 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-primary/30 resize-none"
             />
           </div>
-          <div className="flex gap-4 pt-4">
-            <Button
-              type="button"
-              variant="outline"
-              className="flex-1"
-              onClick={() => setShowAddCategory(false)}
-            >
+          <div className="flex gap-3 pt-2">
+            <Button type="button" fullWidth variant="outline" onClick={() => setShowAddCategory(false)}>
               Cancel
             </Button>
-            <Button
-              type="submit"
-              className="flex-1"
-              isLoading={addCategoryMutation.isPending}
-            >
-              Add Category
+            <Button type="submit" fullWidth isLoading={addCategoryMutation.isPending}>
+              Create Category
             </Button>
           </div>
         </form>
       </Modal>
 
-      {/* Add/Edit Item Modal */}
       <Modal
-        isOpen={showAddItem || !!editingItem}
-        onClose={() => {
-          setShowAddItem(false);
-          setEditingItem(null);
-        }}
-        title={editingItem ? 'Edit Item' : 'Add Menu Item'}
+        isOpen={showEditor}
+        onClose={handleEditorClose}
+        size="xl"
+        showCloseButton={false}
+        contentClassName="p-0"
       >
-        <form
-          onSubmit={(e) => {
-            e.preventDefault();
-            if (editingItem) {
-              updateItemMutation.mutate({
-                itemId: editingItem.id,
-                data: editingItem,
-              });
-            } else if (selectedCategory) {
-              addItemMutation.mutate({
-                ...newItem,
-                categoryId: selectedCategory,
-              });
-            }
-          }}
-          className="space-y-4"
-        >
-          {!editingItem && (
-            <div>
-              <label className="block text-sm font-medium text-neutral-700 mb-2">
-                Category
-              </label>
-              <select
-                value={selectedCategory || ''}
-                onChange={(e) => setSelectedCategory(e.target.value)}
-                className="w-full px-4 py-3 bg-white border border-neutral-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-primary"
-                required
-              >
-                {categories.map((cat) => (
-                  <option key={cat.id} value={cat.id}>
-                    {cat.name}
-                  </option>
-                ))}
-              </select>
-            </div>
-          )}
-
-          <Input
-            label="Item Name"
-            value={editingItem?.name || newItem.name}
-            onChange={(e) =>
-              editingItem
-                ? setEditingItem({ ...editingItem, name: e.target.value })
-                : setNewItem({ ...newItem, name: e.target.value })
-            }
-            placeholder="e.g., Margherita Pizza"
-            required
-          />
-
-          <div>
-            <label className="block text-sm font-medium text-neutral-700 mb-2">
-              Description
-            </label>
-            <textarea
-              value={editingItem?.description || newItem.description}
-              onChange={(e) =>
-                editingItem
-                  ? setEditingItem({ ...editingItem, description: e.target.value })
-                  : setNewItem({ ...newItem, description: e.target.value })
-              }
-              placeholder="Describe the dish..."
-              rows={2}
-              className="w-full px-4 py-3 bg-white border border-neutral-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-primary resize-none"
-            />
-          </div>
-
-          <Input
-            label="Price"
-            type="number"
-            step="0.01"
-            min="0"
-            value={editingItem?.price !== undefined ? editingItem.price : (newItem.price !== undefined ? newItem.price : '')}
-            onChange={(e) => {
-              const value = e.target.value === '' ? undefined : parseFloat(e.target.value);
-              if (editingItem) {
-                setEditingItem({ ...editingItem, price: value });
-              } else {
-                setNewItem({ ...newItem, price: value });
-              }
-            }}
-            placeholder="0.00"
-            required
-          />
-
-          <div>
-            <label className="block text-sm font-medium text-neutral-700 mb-2">
-              Dietary Tags
-            </label>
-            <div className="flex flex-wrap gap-2">
-              {dietaryOptions.map((diet) => {
-                const isSelected = editingItem
-                  ? editingItem.dietaryInfo?.includes(diet)
-                  : newItem.dietaryInfo?.includes(diet);
-                return (
-                  <button
-                    key={diet}
-                    type="button"
-                    onClick={() => {
-                      const current = editingItem
-                        ? editingItem.dietaryInfo || []
-                        : newItem.dietaryInfo || [];
-                      const updated = isSelected
-                        ? current.filter((d) => d !== diet)
-                        : [...current, diet];
-                      if (editingItem) {
-                        setEditingItem({ ...editingItem, dietaryInfo: updated });
-                      } else {
-                        setNewItem({ ...newItem, dietaryInfo: updated });
-                      }
-                    }}
-                    className={`px-3 py-1 rounded-full text-sm transition-colors ${
-                      isSelected
-                        ? 'bg-primary text-white'
-                        : 'bg-neutral-100 text-neutral-600 hover:bg-neutral-200'
-                    }`}
-                  >
-                    {diet}
-                  </button>
-                );
-              })}
-            </div>
-          </div>
-
-          <div className="flex gap-4 pt-4">
-            <Button
+        <form className="max-h-[88vh] overflow-y-auto" onSubmit={submitEditor}>
+          <div className="flex items-center justify-between px-4 py-3 border-b border-neutral-200 bg-neutral-50">
+            <span className="text-[11px] font-black uppercase tracking-[0.16em] text-neutral-500">
+              {currentCategoryLabel}
+            </span>
+            <button
               type="button"
-              variant="outline"
-              className="flex-1"
-              onClick={() => {
-                setShowAddItem(false);
-                setEditingItem(null);
+              onClick={handleEditorClose}
+              className="h-8 w-8 rounded-lg border border-neutral-200 bg-white text-neutral-500 hover:text-neutral-700 hover:bg-neutral-100 transition-colors flex items-center justify-center"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+
+          <div className="h-40 bg-neutral-100">
+            {editorDraft.imageUrl ? (
+              <img src={editorDraft.imageUrl} alt={editorDraft.name || 'Menu item'} className="h-full w-full object-cover" />
+            ) : (
+              <div className="h-full w-full bg-gradient-to-br from-neutral-100 via-neutral-200 to-neutral-100 flex items-center justify-center">
+                <ChefHat className="w-10 h-10 text-neutral-400" />
+              </div>
+            )}
+          </div>
+
+          <div className="p-6 space-y-5">
+            <div className="flex items-start justify-between gap-4">
+              <div>
+                <h2 className="text-3xl font-heading font-black text-neutral-900 tracking-tight">
+                  {editorDraft.name || 'New Menu Item'}
+                </h2>
+                <p className="text-sm text-neutral-500 mt-1">
+                  Configure item details, AI metadata, and platform visibility.
+                </p>
+              </div>
+
+              <label className="inline-flex items-center gap-2 text-sm font-semibold text-neutral-600">
+                <span>Available</span>
+                <input
+                  type="checkbox"
+                  checked={editorDraft.isAvailable}
+                  onChange={(event) => {
+                    const checked = event.target.checked;
+                    setEditorDraft((prev) => ({ ...prev, isAvailable: checked }));
+                  }}
+                  className="h-4 w-4 accent-primary"
+                />
+              </label>
+            </div>
+
+            {editorMode === 'create' && (
+              <div>
+                <label className="block text-sm font-semibold text-neutral-700 mb-2">Category</label>
+                <select
+                  value={editorDraft.categoryId}
+                  onChange={(event) => {
+                    const value = event.target.value;
+                    setEditorDraft((prev) => ({ ...prev, categoryId: value }));
+                  }}
+                  className="w-full rounded-xl border border-neutral-200 bg-white px-3 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-primary/30"
+                  required
+                >
+                  {categories.map((category) => (
+                    <option key={category.id} value={category.id}>
+                      {category.name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
+
+            <div className="grid gap-4 md:grid-cols-2">
+              <Input
+                label="Item Name"
+                value={editorDraft.name}
+                onChange={(event) => {
+                  const value = event.target.value;
+                  setEditorDraft((prev) => ({ ...prev, name: value }));
+                }}
+                placeholder="Truffle Infused Wagyu Sliders"
+                required
+              />
+
+              <Input
+                label={'Default Price (\u20B9)'}
+                type="number"
+                min="0"
+                step="0.01"
+                value={editorDraft.price}
+                onChange={(event) => {
+                  const value = event.target.value;
+                  setEditorDraft((prev) => ({
+                    ...prev,
+                    price: value === '' ? '' : Number(value),
+                  }));
+                }}
+                placeholder="Optional fallback price"
+              />
+            </div>
+
+            <div className="rounded-2xl border border-neutral-200 bg-neutral-50 p-4">
+              <p className="text-sm font-bold text-neutral-800">Portion Pricing</p>
+              <p className="text-xs text-neutral-500 mt-1">
+                Add prices for Quarter/Half/Full so you do not need separate menu items.
+              </p>
+
+              <div className="mt-3 grid gap-3 md:grid-cols-3">
+                {portionOptions.map(({ key, label }) => (
+                  <Input
+                    key={key}
+                    label={`${label} (${"\u20B9"})`}
+                    type="number"
+                    min="0"
+                    step="0.01"
+                    value={editorDraft.portionPrices[key]}
+                    onChange={(event) => {
+                      const value = event.target.value;
+                      setEditorDraft((prev) => ({
+                        ...prev,
+                        portionPrices: {
+                          ...prev.portionPrices,
+                          [key]: value === '' ? '' : Number(value),
+                        },
+                      }));
+                    }}
+                    placeholder={`Optional ${label.toLowerCase()} price`}
+                  />
+                ))}
+              </div>
+            </div>
+
+            <div>
+              <label className="block text-sm font-semibold text-neutral-700 mb-2">Description</label>
+              <textarea
+                value={editorDraft.description}
+                onChange={(event) => {
+                  const value = event.target.value;
+                  setEditorDraft((prev) => ({ ...prev, description: value }));
+                }}
+                rows={3}
+                placeholder="Describe flavor profile, ingredients, and plating notes"
+                className="w-full rounded-xl border border-neutral-200 bg-white px-3 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-primary/30 resize-none"
+              />
+            </div>
+
+            <Input
+              label="Image URL (Optional)"
+              value={editorDraft.imageUrl}
+              onChange={(event) => {
+                const value = event.target.value;
+                setEditorDraft((prev) => ({ ...prev, imageUrl: value }));
               }}
-            >
-              Cancel
-            </Button>
-            <Button
-              type="submit"
-              className="flex-1"
-              isLoading={addItemMutation.isPending || updateItemMutation.isPending}
-            >
-              {editingItem ? 'Save Changes' : 'Add Item'}
-            </Button>
+              placeholder="https://images.example.com/dish.jpg"
+            />
+
+            <div className="rounded-2xl border border-primary-100 bg-primary-50/45 p-4">
+              <div className="flex items-center gap-2 text-primary-800 font-bold text-base">
+                <Sparkles className="w-4 h-4" />
+                AI Performance Optimization
+              </div>
+
+              <div className="mt-4 grid gap-4 md:grid-cols-2">
+                <div>
+                  <Input
+                    label="Target Prep Time (Mins)"
+                    type="number"
+                    min="0"
+                    value={editorDraft.preparationTime}
+                    onChange={(event) => {
+                      const value = event.target.value;
+                      setEditorDraft((prev) => ({
+                        ...prev,
+                        preparationTime: value === '' ? '' : Number(value),
+                      }));
+                    }}
+                    leftIcon={<Clock3 className="w-4 h-4" />}
+                    placeholder="12"
+                  />
+                  <p className="text-xs text-neutral-500 mt-2 leading-relaxed">
+                    This value helps our AI accurately predict queue wait times for guests.
+                  </p>
+                </div>
+
+                <div className="rounded-xl border border-neutral-200 bg-white px-4 py-3">
+                  <p className="text-xs font-bold uppercase tracking-[0.12em] text-neutral-400">
+                    Recommendation Engine
+                  </p>
+                  <div className="mt-2 flex items-center justify-between gap-4">
+                    <div>
+                      <p className="font-semibold text-neutral-800">Promote Item</p>
+                      <p className="text-xs text-neutral-500">Show in AI-discovery feeds</p>
+                    </div>
+                    <input
+                      type="checkbox"
+                      checked={editorDraft.isPopular}
+                      onChange={(event) => {
+                        const checked = event.target.checked;
+                        setEditorDraft((prev) => ({ ...prev, isPopular: checked }));
+                      }}
+                      className="h-4 w-4 accent-primary"
+                    />
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <div className="border-y border-neutral-200">
+              <button
+                type="button"
+                onClick={() => setShowNutritionPanel((prev) => !prev)}
+                className="w-full py-3 flex items-center justify-between text-sm font-semibold text-neutral-700"
+              >
+                <span>Nutritional Info & Allergens</span>
+                {showNutritionPanel ? <ChevronUp className="w-4 h-4" /> : <ChevronDown className="w-4 h-4" />}
+              </button>
+              <AnimatePresence>
+                {showNutritionPanel && (
+                  <motion.div
+                    initial={{ opacity: 0, height: 0 }}
+                    animate={{ opacity: 1, height: 'auto' }}
+                    exit={{ opacity: 0, height: 0 }}
+                    className="pb-4 space-y-3"
+                  >
+                    <textarea
+                      value={editorDraft.nutritionNotes}
+                      onChange={(event) => {
+                        const value = event.target.value;
+                        setEditorDraft((prev) => ({ ...prev, nutritionNotes: value }));
+                      }}
+                      rows={2}
+                      placeholder="Optional nutrition notes"
+                      className="w-full rounded-xl border border-neutral-200 bg-white px-3 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-primary/30 resize-none"
+                    />
+
+                    <div className="flex flex-wrap gap-2">
+                      {allergenOptions.map((option) => {
+                        const active = editorDraft.allergens.includes(option);
+                        return (
+                          <button
+                            key={option}
+                            type="button"
+                            onClick={() => toggleValue('allergens', option)}
+                            className={cn(
+                              'px-3 py-1 rounded-full text-xs font-semibold capitalize border transition-colors',
+                              active
+                                ? 'bg-warning text-amber-900 border-amber-200'
+                                : 'bg-white text-neutral-600 border-neutral-200 hover:border-neutral-300'
+                            )}
+                          >
+                            {option}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </motion.div>
+                )}
+              </AnimatePresence>
+            </div>
+
+            <div className="border-b border-neutral-200">
+              <button
+                type="button"
+                onClick={() => setShowAddonsPanel((prev) => !prev)}
+                className="w-full py-3 flex items-center justify-between text-sm font-semibold text-neutral-700"
+              >
+                <span>Customization Options (Add-ons)</span>
+                {showAddonsPanel ? <ChevronUp className="w-4 h-4" /> : <ChevronDown className="w-4 h-4" />}
+              </button>
+              <AnimatePresence>
+                {showAddonsPanel && (
+                  <motion.div
+                    initial={{ opacity: 0, height: 0 }}
+                    animate={{ opacity: 1, height: 'auto' }}
+                    exit={{ opacity: 0, height: 0 }}
+                    className="pb-4 space-y-3"
+                  >
+                    <textarea
+                      value={editorDraft.addonNotes}
+                      onChange={(event) => {
+                        const value = event.target.value;
+                        setEditorDraft((prev) => ({ ...prev, addonNotes: value }));
+                      }}
+                      rows={2}
+                      placeholder="Optional notes for staff-facing add-ons"
+                      className="w-full rounded-xl border border-neutral-200 bg-white px-3 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-primary/30 resize-none"
+                    />
+
+                    <div className="flex flex-wrap gap-2">
+                      {dietaryOptions.map((option) => {
+                        const active = editorDraft.dietaryTags.includes(option);
+                        return (
+                          <button
+                            key={option}
+                            type="button"
+                            onClick={() => toggleValue('dietaryTags', option)}
+                            className={cn(
+                              'px-3 py-1 rounded-full text-xs font-semibold capitalize border transition-colors',
+                              active
+                                ? 'bg-primary text-white border-primary'
+                                : 'bg-white text-neutral-600 border-neutral-200 hover:border-neutral-300'
+                            )}
+                          >
+                            {option}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </motion.div>
+                )}
+              </AnimatePresence>
+            </div>
+
+            <div className="pt-2 flex items-center justify-between gap-3">
+              {editorMode === 'edit' && editorDraft.id ? (
+                <button
+                  type="button"
+                  className="text-sm font-semibold text-error hover:text-error-dark transition-colors"
+                  onClick={() => {
+                    const currentItem = allItems.find((item) => item.id === editorDraft.id) || null;
+                    if (currentItem) {
+                      setDeleteConfirm({ show: true, item: currentItem });
+                    }
+                    setShowEditor(false);
+                  }}
+                >
+                  Delete Item
+                </button>
+              ) : (
+                <span />
+              )}
+
+              <div className="flex items-center gap-2">
+                <Button type="button" variant="outline" onClick={handleEditorClose}>
+                  Discard
+                </Button>
+                <Button
+                  type="submit"
+                  isLoading={addItemMutation.isPending || updateItemMutation.isPending}
+                >
+                  {editorMode === 'edit' ? 'Save Changes' : 'Create Item'}
+                </Button>
+              </div>
+            </div>
           </div>
         </form>
       </Modal>
 
-      {/* Delete Confirmation Modal */}
       <Modal
         isOpen={deleteConfirm.show}
         onClose={() => setDeleteConfirm({ show: false, item: null })}
-        title="Delete Menu Item"
+        title="Delete Item"
         size="sm"
       >
         <div className="space-y-4">
-          <p className="text-neutral-600">
-            Are you sure you want to permanently delete <strong>{deleteConfirm.item?.name}</strong>?
+          <p className="text-sm text-neutral-600">
+            Permanently delete <strong>{deleteConfirm.item?.name}</strong>? This will also remove its related order items.
           </p>
-          <p className="text-sm text-amber-600 bg-amber-50 p-3 rounded-lg">
-            ⚠️ This will permanently remove the item and any associated order history from the database.
-          </p>
-          
-          <div className="flex gap-3 pt-2">
+          <div className="flex gap-2">
             <Button
+              type="button"
               variant="outline"
-              className="flex-1"
+              fullWidth
               onClick={() => setDeleteConfirm({ show: false, item: null })}
-              disabled={deleteItemMutation.isPending}
             >
               Cancel
             </Button>
             <Button
-              variant="outline"
-              className="flex-1 border-error text-error hover:bg-error hover:text-white"
-              onClick={() => {
-                if (deleteConfirm.item) {
-                  deleteItemMutation.mutate(deleteConfirm.item.id);
-                }
-              }}
+              type="button"
+              variant="danger"
+              fullWidth
               isLoading={deleteItemMutation.isPending}
+              onClick={() => {
+                if (!deleteConfirm.item) return;
+                deleteItemMutation.mutate(deleteConfirm.item.id);
+              }}
             >
-              Delete Permanently
+              Delete
             </Button>
           </div>
         </div>

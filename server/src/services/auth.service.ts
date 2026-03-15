@@ -5,6 +5,8 @@ import { UserRole } from '@prisma/client';
 import { AppError } from '../middleware/errorHandler';
 import { JwtPayload } from '../middleware/auth';
 import { v4 as uuidv4 } from 'uuid';
+import { getIO } from '../lib/socket';
+import { emitToAdmin } from '../socket';
 
 const SALT_ROUNDS = 12;
 
@@ -180,7 +182,8 @@ export const registerRestaurant = async (input: RegisterRestaurantInput) => {
         openTime: openTime || '09:00',
         closeTime: closeTime || '22:00',
         averageWaitTime: averageWaitTime || 30,
-        isApproved: true, // Auto-approve for now
+        isApproved: false, // Requires admin approval
+        isActive: true,    // Active = pending review
       },
     });
 
@@ -198,6 +201,19 @@ export const registerRestaurant = async (input: RegisterRestaurantInput) => {
       expiresAt: new Date(Date.now() + 30 * 24 * 60 * 60 * 1000),
     },
   });
+
+  // Notify admin of new restaurant registration
+  try {
+    emitToAdmin(getIO(), 'restaurant:registered', {
+      id: result.restaurant.id,
+      name: result.restaurant.name,
+      owner: result.user.fullName,
+      address: result.restaurant.address,
+      timestamp: new Date(),
+    });
+  } catch (err) {
+    console.error('Failed to notify admin of new restaurant:', err);
+  }
 
   return {
     user: {
@@ -276,13 +292,13 @@ export const login = async (input: LoginInput) => {
   if (user.role === UserRole.RESTAURANT_OWNER) {
     const restaurants = await prisma.restaurant.findMany({
       where: { ownerId: user.id },
-      select: { id: true, name: true, isApproved: true },
+      select: { id: true, name: true, isApproved: true, isActive: true, rejectionReason: true },
     });
     additionalData = { restaurants };
   } else if (user.managedRestaurantId) {
     const restaurant = await prisma.restaurant.findUnique({
       where: { id: user.managedRestaurantId },
-      select: { id: true, name: true, isApproved: true },
+      select: { id: true, name: true, isApproved: true, isActive: true, rejectionReason: true },
     });
     if (restaurant) {
       additionalData = { restaurants: [restaurant] };
@@ -290,7 +306,7 @@ export const login = async (input: LoginInput) => {
   } else if (user.kitchenRestaurantId) {
     const restaurant = await prisma.restaurant.findUnique({
       where: { id: user.kitchenRestaurantId },
-      select: { id: true, name: true, isApproved: true },
+      select: { id: true, name: true, isApproved: true, isActive: true, rejectionReason: true },
     });
     if (restaurant) {
       additionalData = { restaurants: [restaurant] };
@@ -401,6 +417,7 @@ export const getCurrentUser = async (userId: string) => {
         name: true,
         isApproved: true,
         isActive: true,
+        rejectionReason: true,
         coverImage: true,
       },
     });
@@ -408,7 +425,7 @@ export const getCurrentUser = async (userId: string) => {
   } else if ((user as any).managedRestaurantId) {
     const restaurant = await prisma.restaurant.findUnique({
       where: { id: (user as any).managedRestaurantId },
-      select: { id: true, name: true, isApproved: true, isActive: true, coverImage: true },
+      select: { id: true, name: true, isApproved: true, isActive: true, rejectionReason: true, coverImage: true },
     });
     if (restaurant) {
       additionalData = { restaurants: [restaurant] };
@@ -416,7 +433,7 @@ export const getCurrentUser = async (userId: string) => {
   } else if ((user as any).kitchenRestaurantId) {
     const restaurant = await prisma.restaurant.findUnique({
       where: { id: (user as any).kitchenRestaurantId },
-      select: { id: true, name: true, isApproved: true, isActive: true, coverImage: true },
+      select: { id: true, name: true, isApproved: true, isActive: true, rejectionReason: true, coverImage: true },
     });
     if (restaurant) {
       additionalData = { restaurants: [restaurant] };

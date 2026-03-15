@@ -140,7 +140,17 @@ router.put('/restaurants/:id/reject', async (req: AuthRequest, res: Response, ne
       return res.status(404).json({ success: false, message: 'Restaurant not found' });
     }
 
-    // Notify owner
+    // Mark restaurant as rejected: isApproved=false, isActive=false, store reason
+    const updatedRestaurant = await prisma.restaurant.update({
+      where: { id },
+      data: {
+        isApproved: false,
+        isActive: false,
+        rejectionReason: reason || 'Your registration was not approved by the admin.',
+      },
+    });
+
+    // Notify owner via socket
     emitToUser(getIO(), restaurant.ownerId, 'restaurant-rejected', {
       restaurantId: id,
       restaurantName: restaurant.name,
@@ -148,19 +158,19 @@ router.put('/restaurants/:id/reject', async (req: AuthRequest, res: Response, ne
       message: 'Your restaurant registration was not approved.',
     });
 
-    // Create notification
+    // Create in-app notification
     await prisma.notification.create({
       data: {
         userId: restaurant.ownerId,
         type: 'restaurant_rejected',
-        title: 'Restaurant Not Approved',
+        title: 'Restaurant Registration Not Approved',
         message: reason || 'Your restaurant registration was not approved. Please contact support for more information.',
         relatedEntityType: 'restaurant',
         relatedEntityId: id,
       },
     });
 
-    res.json({ success: true, message: 'Restaurant rejected' });
+    res.json({ success: true, data: updatedRestaurant, message: 'Restaurant rejected' });
   } catch (error) {
     next(error);
   }
@@ -185,6 +195,86 @@ router.put('/restaurants/:id/suspend', async (req: AuthRequest, res: Response, n
     });
 
     res.json({ success: true, data: restaurant });
+  } catch (error) {
+    next(error);
+  }
+});
+
+// Reactivate a suspended (approved) restaurant
+router.put('/restaurants/:id/reactivate', async (req: AuthRequest, res: Response, next: NextFunction) => {
+  try {
+    const { id } = req.params;
+
+    const restaurant = await prisma.restaurant.update({
+      where: { id },
+      data: { isActive: true },
+    });
+
+    emitToUser(getIO(), restaurant.ownerId, 'restaurant-reactivated', {
+      restaurantId: id,
+      message: 'Your restaurant has been reactivated and is now live again.',
+    });
+
+    await prisma.notification.create({
+      data: {
+        userId: restaurant.ownerId,
+        type: 'restaurant_reactivated',
+        title: 'Restaurant Reactivated',
+        message: `Your restaurant "${restaurant.name}" has been reactivated and is now visible to customers.`,
+        relatedEntityType: 'restaurant',
+        relatedEntityId: id,
+      },
+    });
+
+    res.json({ success: true, data: restaurant });
+  } catch (error) {
+    next(error);
+  }
+});
+
+// Delete restaurant
+router.delete('/restaurants/:id', async (req: AuthRequest, res: Response, next: NextFunction) => {
+  try {
+    const { id } = req.params;
+
+    const restaurant = await prisma.restaurant.findUnique({
+      where: { id },
+      select: { id: true, name: true, ownerId: true },
+    });
+
+    if (!restaurant) {
+      return res.status(404).json({ success: false, message: 'Restaurant not found' });
+    }
+
+    // Delete all related data first (cascade delete)
+    await prisma.$transaction([
+      // Delete orders
+      prisma.order.deleteMany({ where: { restaurantId: id } }),
+      // Delete bookings
+      prisma.booking.deleteMany({ where: { restaurantId: id } }),
+      // Delete queue entries
+      prisma.queue.deleteMany({ where: { restaurantId: id } }),
+      // Delete tables
+      prisma.table.deleteMany({ where: { restaurantId: id } }),
+      // Delete menu items
+      prisma.menuItem.deleteMany({ where: { restaurantId: id } }),
+      // Delete notifications related to this restaurant
+      prisma.notification.deleteMany({ where: { relatedEntityId: id, relatedEntityType: 'restaurant' } }),
+      // Finally delete the restaurant
+      prisma.restaurant.delete({ where: { id } }),
+    ]);
+
+    // Notify restaurant owner
+    emitToUser(getIO(), restaurant.ownerId, 'restaurant-deleted', {
+      restaurantId: id,
+      restaurantName: restaurant.name,
+      message: 'Your restaurant has been permanently deleted by the administrator.',
+    });
+
+    res.json({ 
+      success: true, 
+      message: `Restaurant "${restaurant.name}" and all related data has been permanently deleted.` 
+    });
   } catch (error) {
     next(error);
   }

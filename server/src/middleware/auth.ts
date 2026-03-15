@@ -119,3 +119,61 @@ export const authorizeRestaurantOwner = async (
     next(error);
   }
 };
+
+// Middleware to check if restaurant is approved
+export const requireApprovedRestaurant = async (
+  req: AuthRequest,
+  res: Response,
+  next: NextFunction
+) => {
+  try {
+    if (!req.user) {
+      return next(new AppError('Not authenticated', 401));
+    }
+
+    // Admins can bypass this check
+    if (req.user.role === 'ADMIN') {
+      return next();
+    }
+
+    // Get restaurant ID based on user role
+    let restaurantId: string | null = null;
+
+    if (req.user.role === 'RESTAURANT_OWNER') {
+      const restaurant = await prisma.restaurant.findFirst({
+        where: { ownerId: req.user.userId },
+        select: { id: true, isApproved: true, name: true },
+      });
+      
+      if (!restaurant) {
+        return next(new AppError('No restaurant found for this account', 404));
+      }
+
+      if (!restaurant.isApproved) {
+        return next(new AppError('Your restaurant is pending admin approval. You will be notified once approved.', 403));
+      }
+
+      restaurantId = restaurant.id;
+    } else if (req.user.role === 'MANAGER') {
+      restaurantId = req.user.managedRestaurantId || null;
+    } else if (req.user.role === 'KITCHEN_STAFF') {
+      restaurantId = req.user.kitchenRestaurantId || null;
+    }
+
+    if (restaurantId) {
+      const restaurant = await prisma.restaurant.findUnique({
+        where: { id: restaurantId },
+        select: { isApproved: true },
+      });
+
+      if (!restaurant || !restaurant.isApproved) {
+        return next(new AppError('Restaurant is not approved yet', 403));
+      }
+    }
+
+    next();
+  } catch (error) {
+    next(error);
+  }
+};
+

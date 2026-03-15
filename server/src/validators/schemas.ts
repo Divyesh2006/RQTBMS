@@ -90,19 +90,38 @@ export const createMenuCategorySchema = z.object({
   displayOrder: z.number().int().optional(),
 });
 
+const portionPricesSchema = z
+  .object({
+    quarter: z.number().min(0, 'Quarter price must be non-negative').optional(),
+    half: z.number().min(0, 'Half price must be non-negative').optional(),
+    full: z.number().min(0, 'Full price must be non-negative').optional(),
+  })
+  .refine(
+    (value) => value.quarter !== undefined || value.half !== undefined || value.full !== undefined,
+    {
+      message: 'At least one portion price is required',
+    }
+  );
+
 // Menu item validation
-export const createMenuItemSchema = z.object({
-  categoryId: z.string().uuid('Invalid category ID'),
-  name: z.string().min(1, 'Item name is required'),
-  description: z.string().optional(),
-  price: z.number().min(0, 'Price must be positive'),
-  imageUrl: z.string().url().optional().or(z.literal('')),
-  preparationTime: z.number().int().min(0).optional(),
-  dietaryTags: z.array(z.string()).optional(),
-  allergens: z.array(z.string()).optional(),
-  isAvailable: z.boolean().optional(),
-  displayOrder: z.number().int().optional(),
-});
+export const createMenuItemSchema = z
+  .object({
+    categoryId: z.string().uuid('Invalid category ID'),
+    name: z.string().min(1, 'Item name is required'),
+    description: z.string().optional(),
+    price: z.number().min(0, 'Price must be non-negative').optional(),
+    portionPrices: portionPricesSchema.optional(),
+    imageUrl: z.string().url().optional().or(z.literal('')),
+    preparationTime: z.number().int().min(0).optional(),
+    dietaryTags: z.array(z.string()).optional(),
+    allergens: z.array(z.string()).optional(),
+    isAvailable: z.boolean().optional(),
+    displayOrder: z.number().int().optional(),
+  })
+  .refine((value) => value.price !== undefined || value.portionPrices !== undefined, {
+    message: 'Provide either a default price or at least one portion price',
+    path: ['price'],
+  });
 
 // Booking validation
 export const createBookingSchema = z.object({

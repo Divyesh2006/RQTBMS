@@ -31,9 +31,12 @@ import { prisma } from './lib/prisma';
 const app = express();
 const server = http.createServer(app);
 
+const allowedOrigins = ['http://localhost:5173', 'http://localhost:5174'];
 const corsOrigin = process.env.CORS_ORIGIN
   ? process.env.CORS_ORIGIN.split(',')
-  : 'http://localhost:5173';
+  : allowedOrigins;
+
+console.log('Allowed CORS Origins:', corsOrigin);
 
 // Initialize Socket.IO
 const io = new Server(server, {
@@ -42,13 +45,27 @@ const io = new Server(server, {
     methods: ['GET', 'POST', 'PUT', 'DELETE', 'PATCH'],
     credentials: true,
   },
+  transports: ['polling', 'websocket'],
+  allowEIO3: true,
+  pingTimeout: 60000,
+  pingInterval: 25000,
 });
 
 setIO(io);
 
 // Middleware
 app.use(cors({
-  origin: corsOrigin,
+  origin: function (origin, callback) {
+    // Allow requests with no origin (like mobile apps, Postman, or same-origin)
+    if (!origin) return callback(null, true);
+    
+    if (corsOrigin.includes(origin)) {
+      callback(null, true);
+    } else {
+      console.log('CORS blocked origin:', origin);
+      callback(null, false);
+    }
+  },
   credentials: true,
 }));
 app.use(express.json({ limit: '10kb' })); // Limit body size

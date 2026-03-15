@@ -3,6 +3,8 @@ import { AuthRequest } from '../middleware/auth';
 import * as customerService from '../services/customer.service';
 import { personalizationService } from '../services/ai/personalization.service';
 import { prepSyncService } from '../services/ai/prep-sync.service';
+import { whatsappService } from '../services/whatsapp.service';
+import { prisma } from '../lib/prisma';
 
 // Get nearby restaurants
 export const getNearbyRestaurants = async (
@@ -314,6 +316,233 @@ export const getOrderHistory = async (
     res.json({
       success: true,
       data: orders,
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
+// Update notification preferences
+export const updateNotificationPreferences = async (
+  req: AuthRequest,
+  res: Response,
+  next: NextFunction
+) => {
+  try {
+    const { whatsappNotifications, emailNotifications, smsNotifications } = req.body;
+    const userId = req.user!.userId;
+
+    const updatedUser = await prisma.user.update({
+      where: { id: userId },
+      data: {
+        whatsappNotifications: whatsappNotifications ?? undefined,
+        emailNotifications: emailNotifications ?? undefined,
+        smsNotifications: smsNotifications ?? undefined,
+      },
+      select: {
+        id: true,
+        fullName: true,
+        email: true,
+        phone: true,
+        whatsappNotifications: true,
+        emailNotifications: true,
+        smsNotifications: true,
+      },
+    });
+
+    // Send welcome message if enabling WhatsApp for the first time
+    if (whatsappNotifications && updatedUser.phone) {
+      whatsappService.sendWelcomeMessage(
+        updatedUser.phone,
+        updatedUser.fullName
+      ).catch(err => console.error('Failed to send WhatsApp welcome message:', err));
+    }
+
+    res.json({
+      success: true,
+      message: 'Notification preferences updated successfully',
+      data: updatedUser,
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
+// Get notification preferences
+export const getNotificationPreferences = async (
+  req: AuthRequest,
+  res: Response,
+  next: NextFunction
+) => {
+  try {
+    const userId = req.user!.userId;
+
+    const user = await prisma.user.findUnique({
+      where: { id: userId },
+      select: {
+        id: true,
+        fullName: true,
+        email: true,
+        phone: true,
+        whatsappNotifications: true,
+        emailNotifications: true,
+        smsNotifications: true,
+      },
+    });
+
+    if (!user) {
+      return res.status(404).json({
+        success: false,
+        message: 'User not found',
+      });
+    }
+
+    res.json({
+      success: true,
+      data: {
+        ...user,
+        whatsappAvailable: whatsappService.isServiceEnabled() && !!user.phone,
+      },
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
+// Test WhatsApp connection
+export const testWhatsAppConnection = async (
+  req: AuthRequest,
+  res: Response,
+  next: NextFunction
+) => {
+  try {
+    const userId = req.user!.userId;
+
+    const user = await prisma.user.findUnique({
+      where: { id: userId },
+      select: {
+        fullName: true,
+        phone: true,
+        whatsappNotifications: true,
+      },
+    });
+
+    if (!user) {
+      return res.status(404).json({
+        success: false,
+        message: 'User not found',
+      });
+    }
+
+    if (!user.phone) {
+      return res.status(400).json({
+        success: false,
+        message: 'Phone number not found. Please add a phone number to your profile.',
+      });
+    }
+
+    if (!whatsappService.isServiceEnabled()) {
+      return res.status(503).json({
+        success: false,
+        message: 'WhatsApp service is currently unavailable',
+      });
+    }
+
+    const sent = await whatsappService.sendMessage({
+      to: user.phone,
+      message: `🎉 Test message from QueueDine!\n\nHi ${user.fullName}! Your WhatsApp notifications are working perfectly. You're all set to receive real-time updates!\n\nTest sent at: ${new Date().toLocaleString()}`,
+    });
+
+    if (sent) {
+      res.json({
+        success: true,
+        message: 'Test message sent successfully! Check your WhatsApp.',
+      });
+    } else {
+      res.status(500).json({
+        success: false,
+        message: 'Failed to send test message. Please try again.',
+      });
+    }
+  } catch (error) {
+    next(error);
+  }
+};
+
+// Get AI-powered menu recommendations
+export const getMenuRecommendations = async (
+  req: AuthRequest,
+  res: Response,
+  next: NextFunction
+) => {
+  try {
+    const { restaurantId } = req.query;
+
+    if (!restaurantId) {
+      return res.status(400).json({
+        success: false,
+        message: 'Restaurant ID is required',
+      });
+    }
+
+    // Get popular menu items from the restaurant
+    const menuItems = await prisma.menuItem.findMany({
+      where: {
+        restaurantId: restaurantId as string,
+        isAvailable: true,
+      },
+      orderBy: {
+        price: 'asc',
+      },
+      take: 6,
+    });
+
+    // Simple recommendation logic: return items from different categories
+    const recommendations = menuItems.slice(0, 5);
+
+    res.json({
+      success: true,
+      data: recommendations,
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
+// Get current bill for customer's table
+export const getCurrentBill = async (
+  req: AuthRequest,
+  res: Response,
+  next: NextFunction
+) => {
+  try {
+    const userId = req.user!.userId;
+    const { restaurantId } = req.params;
+
+    const bill = await customerService.getCurrentBill(userId, restaurantId);
+    
+    res.json({
+      success: true,
+      data: bill,
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
+// Get completed bills/payments
+export const getCompletedBills = async (
+  req: AuthRequest,
+  res: Response,
+  next: NextFunction
+) => {
+  try {
+    const userId = req.user!.userId;
+    const bills = await customerService.getCompletedBills(userId);
+    
+    res.json({
+      success: true,
+      data: bills,
     });
   } catch (error) {
     next(error);

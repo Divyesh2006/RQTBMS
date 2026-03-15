@@ -1,245 +1,161 @@
 import { Link } from 'react-router-dom';
 import { motion } from 'framer-motion';
-import { Utensils, Clock, Calendar, ShoppingBag, Star, ArrowRight } from 'lucide-react';
+import {
+  ArrowRight,
+  Calendar,
+  Clock3,
+  Sparkles,
+  Store,
+  Utensils,
+  Zap,
+  MapPin,
+} from 'lucide-react';
 import { Button } from '@/components/ui';
+import { useAuthStore } from '@/store/authStore';
 
 export function LandingPage() {
+  const { user } = useAuthStore();
+  const isCustomer = user?.role === 'CUSTOMER';
+
   return (
-    <div className="min-h-screen bg-white">
-      {/* Header */}
-      <header className="fixed top-0 left-0 right-0 z-50 bg-white/80 backdrop-blur-md border-b border-neutral-100">
-        <div className="container mx-auto px-4">
-          <div className="flex items-center justify-between h-16">
-            <div className="flex items-center gap-2">
-              <div className="w-10 h-10 bg-primary rounded-xl flex items-center justify-center">
-                <span className="text-white font-bold text-xl">Q</span>
-              </div>
-              <span className="font-heading font-bold text-xl text-neutral-900">
-                QueueDine
-              </span>
-            </div>
-            <div className="flex items-center gap-4">
-              <Link
-                to="/login"
-                className="text-neutral-600 hover:text-primary transition-colors"
-              >
-                Login
-              </Link>
-              <Link to="/register">
-                <Button>Get Started</Button>
-              </Link>
-            </div>
+    <div className="min-h-screen bg-white relative overflow-hidden">
+      <div className="absolute inset-0 bg-[radial-gradient(circle_at_20%_0%,rgba(40,48,214,0.08),transparent_45%),radial-gradient(circle_at_80%_40%,rgba(22,217,221,0.08),transparent_40%)] pointer-events-none" />
+
+      <header className="sticky top-0 z-50 bg-white/85 backdrop-blur-xl border-b border-neutral-200/90">
+        <div className="max-w-[1240px] mx-auto px-4 h-16 flex items-center justify-between">
+          <Link to="/" className="flex items-center gap-2">
+            <div className="w-9 h-9 rounded-xl bg-gradient-to-br from-primary to-primary-700 text-white flex items-center justify-center shadow-glow font-bold">Q</div>
+            <span className="font-heading text-xl font-bold text-neutral-900">QueueDine</span>
+          </Link>
+
+          <nav className="hidden md:flex items-center gap-8 text-sm font-semibold text-neutral-600">
+            <button className="hover:text-neutral-900 transition-colors">Solutions</button>
+            <Link to="/partner" className="hover:text-neutral-900 transition-colors">For Restaurants</Link>
+            <button className="hover:text-neutral-900 transition-colors">Design System</button>
+          </nav>
+
+          <div className="flex items-center gap-2">
+            <Link to="/register/restaurant" className="hidden md:block">
+              <Button variant="ghost" size="sm">List Your Restaurant</Button>
+            </Link>
+            <Link to={isCustomer ? '/home' : '/login/customer'}>
+              <Button variant="outline" size="sm">Sign In</Button>
+            </Link>
+            <Link to={isCustomer ? '/home' : '/register'}>
+              <Button size="sm">Get App</Button>
+            </Link>
           </div>
         </div>
       </header>
 
-      {/* Hero Section */}
-      <section className="pt-32 pb-20 px-4">
-        <div className="container mx-auto text-center">
-          <motion.div
-            initial={{ opacity: 0, y: 20 }}
-            animate={{ opacity: 1, y: 0 }}
-            transition={{ duration: 0.5 }}
-          >
-            <h1 className="text-4xl md:text-6xl font-heading font-bold text-neutral-900 mb-6">
-              Skip the Wait,
+      <section className="relative z-10 px-4 pt-16 pb-20">
+        <div className="max-w-[1080px] mx-auto text-center">
+          <motion.div initial={{ opacity: 0, y: 16 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.45 }}>
+            <div className="inline-flex items-center gap-2 px-4 py-1.5 rounded-full border border-primary-100 bg-primary-50 text-primary text-sm font-semibold mb-8">
+              <Sparkles className="w-4 h-4" /> Introducing QueueDine 2.0 with Smart ETA
+            </div>
+
+            <h1 className="text-5xl md:text-7xl font-heading font-extrabold tracking-tight text-neutral-900 leading-[0.95]">
+              Don&apos;t Wait in Line,
               <br />
-              <span className="text-primary">Enjoy Your Meal</span>
+              <span className="text-gradient-premium italic">Dine with Intelligence.</span>
             </h1>
-            <p className="text-lg md:text-xl text-neutral-600 max-w-2xl mx-auto mb-8">
-              Real-time queue management and table booking for restaurants. 
-              Pre-order your food and get notified when your table is ready.
+
+            <p className="mt-8 text-lg md:text-2xl text-neutral-600 max-w-3xl mx-auto leading-relaxed">
+              Experience the future of dining. QueueDine uses real-time AI to predict wait times,
+              manage queues, and secure your table before you even arrive.
             </p>
-            <div className="flex flex-col sm:flex-row gap-4 justify-center">
-              <Link to="/register">
-                <Button size="lg" rightIcon={<ArrowRight className="w-5 h-5" />}>
-                  Find Restaurants
-                </Button>
-              </Link>
-              <Link to="/register/restaurant">
-                <Button size="lg" variant="outline">
-                  Register Your Restaurant
-                </Button>
+          </motion.div>
+
+          <motion.div initial={{ opacity: 0, y: 24 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.5, delay: 0.12 }} className="mt-12 max-w-3xl mx-auto">
+            <div className="bg-white rounded-2xl border border-neutral-200 shadow-card p-2 flex flex-col md:flex-row gap-2">
+              <div className="flex-1 h-14 rounded-xl border border-neutral-200 bg-neutral-50 px-4 flex items-center gap-2 text-neutral-500">
+                <MapPin className="w-4 h-4" />
+                <span className="text-sm font-semibold">Mumbai, Maharashtra</span>
+              </div>
+              <div className="flex-1 h-14 rounded-xl border border-neutral-200 bg-neutral-50 px-4 flex items-center text-sm font-semibold text-neutral-400">
+                Cuisine or restaurant...
+              </div>
+              <Link to={isCustomer ? '/home' : '/register'} className="md:w-[210px]">
+                <Button size="lg" fullWidth className="h-14">Find Tables</Button>
               </Link>
             </div>
           </motion.div>
 
-          {/* Hero Image/Illustration */}
-          <motion.div
-            initial={{ opacity: 0, y: 40 }}
-            animate={{ opacity: 1, y: 0 }}
-            transition={{ duration: 0.5, delay: 0.2 }}
-            className="mt-16"
-          >
-            <div className="bg-gradient-to-b from-primary-50 to-white rounded-3xl p-8 max-w-4xl mx-auto">
-              <div className="bg-white rounded-2xl shadow-xl p-4 md:p-8">
-                <div className="grid grid-cols-2 md:grid-cols-4 gap-4 md:gap-8">
-                  <div className="text-center p-4">
-                    <div className="w-16 h-16 bg-primary-100 rounded-2xl flex items-center justify-center mx-auto mb-4">
-                      <Utensils className="w-8 h-8 text-primary" />
-                    </div>
-                    <p className="font-semibold text-neutral-900">Browse Menus</p>
-                    <p className="text-sm text-neutral-500 mt-1">
-                      View menus and prices
-                    </p>
-                  </div>
-                  <div className="text-center p-4">
-                    <div className="w-16 h-16 bg-secondary-100 rounded-2xl flex items-center justify-center mx-auto mb-4">
-                      <Clock className="w-8 h-8 text-secondary" />
-                    </div>
-                    <p className="font-semibold text-neutral-900">Join Queue</p>
-                    <p className="text-sm text-neutral-500 mt-1">
-                      Real-time updates
-                    </p>
-                  </div>
-                  <div className="text-center p-4">
-                    <div className="w-16 h-16 bg-success/10 rounded-2xl flex items-center justify-center mx-auto mb-4">
-                      <Calendar className="w-8 h-8 text-success" />
-                    </div>
-                    <p className="font-semibold text-neutral-900">Book Tables</p>
-                    <p className="text-sm text-neutral-500 mt-1">
-                      Reserve in advance
-                    </p>
-                  </div>
-                  <div className="text-center p-4">
-                    <div className="w-16 h-16 bg-warning/10 rounded-2xl flex items-center justify-center mx-auto mb-4">
-                      <ShoppingBag className="w-8 h-8 text-warning" />
-                    </div>
-                    <p className="font-semibold text-neutral-900">Pre-Order</p>
-                    <p className="text-sm text-neutral-500 mt-1">
-                      Food ready when you arrive
-                    </p>
-                  </div>
-                </div>
-              </div>
-            </div>
-          </motion.div>
-        </div>
-      </section>
-
-      {/* Features Section */}
-      <section className="py-20 bg-neutral-50">
-        <div className="container mx-auto px-4">
-          <div className="text-center mb-16">
-            <h2 className="text-3xl md:text-4xl font-heading font-bold text-neutral-900 mb-4">
-              Why Choose QueueDine?
-            </h2>
-            <p className="text-neutral-600 max-w-2xl mx-auto">
-              Transform your dining experience with our smart queue and booking system
-            </p>
-          </div>
-
-          <div className="grid md:grid-cols-3 gap-8">
-            {/* Feature 1 */}
-            <motion.div
-              initial={{ opacity: 0, y: 20 }}
-              whileInView={{ opacity: 1, y: 0 }}
-              viewport={{ once: true }}
-              className="bg-white rounded-2xl p-8 shadow-soft"
-            >
-              <div className="w-14 h-14 bg-primary-100 rounded-xl flex items-center justify-center mb-6">
-                <Clock className="w-7 h-7 text-primary" />
-              </div>
-              <h3 className="text-xl font-semibold text-neutral-900 mb-3">
-                Real-Time Updates
-              </h3>
-              <p className="text-neutral-600">
-                Get instant notifications about your queue position and table
-                availability. No more guessing or waiting in line.
-              </p>
-            </motion.div>
-
-            {/* Feature 2 */}
-            <motion.div
-              initial={{ opacity: 0, y: 20 }}
-              whileInView={{ opacity: 1, y: 0 }}
-              viewport={{ once: true }}
-              transition={{ delay: 0.1 }}
-              className="bg-white rounded-2xl p-8 shadow-soft"
-            >
-              <div className="w-14 h-14 bg-secondary-100 rounded-xl flex items-center justify-center mb-6">
-                <Calendar className="w-7 h-7 text-secondary" />
-              </div>
-              <h3 className="text-xl font-semibold text-neutral-900 mb-3">
-                Easy Booking
-              </h3>
-              <p className="text-neutral-600">
-                Reserve your table in advance and see real-time floor plans.
-                Choose your preferred seating and time slot.
-              </p>
-            </motion.div>
-
-            {/* Feature 3 */}
-            <motion.div
-              initial={{ opacity: 0, y: 20 }}
-              whileInView={{ opacity: 1, y: 0 }}
-              viewport={{ once: true }}
-              transition={{ delay: 0.2 }}
-              className="bg-white rounded-2xl p-8 shadow-soft"
-            >
-              <div className="w-14 h-14 bg-success/10 rounded-xl flex items-center justify-center mb-6">
-                <ShoppingBag className="w-7 h-7 text-success" />
-              </div>
-              <h3 className="text-xl font-semibold text-neutral-900 mb-3">
-                Pre-Order Food
-              </h3>
-              <p className="text-neutral-600">
-                Order your food while waiting in queue or before your reservation.
-                Your meal will be ready when you arrive.
-              </p>
-            </motion.div>
+          <div className="mt-16 text-xs uppercase tracking-[0.22em] font-bold text-neutral-400">Trusted by leading culinary destinations across India</div>
+          <div className="mt-6 flex items-center justify-center gap-8 opacity-45">
+            {[1, 2, 3, 4, 5].map((x) => (
+              <div key={x} className="w-7 h-7 rounded-full border border-neutral-300" />
+            ))}
           </div>
         </div>
       </section>
 
-      {/* CTA Section */}
-      <section className="py-20">
-        <div className="container mx-auto px-4">
-          <div className="bg-gradient-to-r from-primary to-primary-dark rounded-3xl p-8 md:p-16 text-center text-white">
-            <h2 className="text-3xl md:text-4xl font-heading font-bold mb-4">
-              Ready to Transform Your Dining Experience?
-            </h2>
-            <p className="text-white/80 max-w-2xl mx-auto mb-8">
-              Join thousands of happy diners who save time and enjoy seamless
-              restaurant experiences with QueueDine.
-            </p>
-            <div className="flex flex-col sm:flex-row gap-4 justify-center">
-              <Link to="/register">
-                <Button
-                  size="lg"
-                  className="bg-white text-primary hover:bg-neutral-100"
-                >
-                  Get Started Free
-                </Button>
-              </Link>
-              <Link to="/register/restaurant">
-                <Button
-                  size="lg"
-                  variant="outline"
-                  className="border-white text-white hover:bg-white/10"
-                >
-                  For Restaurants
-                </Button>
-              </Link>
+      <section className="bg-gradient-to-r from-primary via-primary-700 to-primary-600 py-8 px-4 text-white">
+        <div className="max-w-[1180px] mx-auto grid grid-cols-2 md:grid-cols-4 gap-6">
+          {[
+            { value: '12,480+', label: 'Partner Venues', icon: Store },
+            { value: '452,109', label: 'Live Queues', icon: Clock3 },
+            { value: '99.99%', label: 'Platform Health', icon: Zap },
+            { value: '₹42.5Cr', label: 'Monthly Volume', icon: Utensils },
+          ].map((item) => (
+            <div key={item.label} className="flex items-center gap-3 border-white/20 border-r last:border-r-0 pr-4 last:pr-0">
+              <div className="w-9 h-9 rounded-full bg-white/10 flex items-center justify-center">
+                <item.icon className="w-4 h-4" />
+              </div>
+              <div>
+                <p className="text-xl font-bold leading-none">{item.value}</p>
+                <p className="text-xs uppercase tracking-[0.12em] text-white/75 font-semibold mt-1">{item.label}</p>
+              </div>
             </div>
-          </div>
+          ))}
         </div>
       </section>
 
-      {/* Footer */}
-      <footer className="bg-neutral-900 text-white py-12">
-        <div className="container mx-auto px-4">
-          <div className="flex flex-col md:flex-row items-center justify-between gap-4">
-            <div className="flex items-center gap-2">
-              <div className="w-10 h-10 bg-primary rounded-xl flex items-center justify-center">
-                <span className="text-white font-bold text-xl">Q</span>
+      <section className="px-4 py-20">
+        <div className="max-w-[1180px] mx-auto grid md:grid-cols-3 gap-6">
+          {[
+            {
+              title: 'Live Queue Intelligence',
+              desc: 'Predictive ETA, priority balancing, and real-time updates keep guests informed and calm.',
+              icon: Clock3,
+            },
+            {
+              title: 'Seamless Pre-Order',
+              desc: 'AI-timed pre-orders synchronize with seating events so food arrives at the right moment.',
+              icon: Calendar,
+            },
+            {
+              title: 'Operator Command Suite',
+              desc: 'Floor planning, queue console, kitchen control, and admin governance in one system.',
+              icon: ArrowRight,
+            },
+          ].map((item, idx) => (
+            <motion.div
+              key={item.title}
+              initial={{ opacity: 0, y: 14 }}
+              whileInView={{ opacity: 1, y: 0 }}
+              viewport={{ once: true }}
+              transition={{ delay: idx * 0.06 }}
+              className="card card-hover"
+            >
+              <div className="w-12 h-12 rounded-2xl bg-primary-50 text-primary flex items-center justify-center mb-5">
+                <item.icon className="w-5 h-5" />
               </div>
-              <span className="font-heading font-bold text-xl">QueueDine</span>
-            </div>
-            <p className="text-neutral-400">
-              © {new Date().getFullYear()} QueueDine. All rights reserved.
-            </p>
+              <h3 className="text-xl font-heading font-bold text-neutral-900 mb-2">{item.title}</h3>
+              <p className="text-neutral-600 leading-relaxed">{item.desc}</p>
+            </motion.div>
+          ))}
+        </div>
+      </section>
+
+      <footer className="border-t border-neutral-200 bg-white py-10 px-4">
+        <div className="max-w-[1180px] mx-auto flex flex-col md:flex-row items-center justify-between gap-3">
+          <div className="flex items-center gap-2">
+            <div className="w-8 h-8 rounded-lg bg-gradient-to-br from-primary to-primary-700 text-white flex items-center justify-center font-bold">Q</div>
+            <span className="font-heading font-bold text-neutral-900">QueueDine</span>
           </div>
+          <p className="text-sm text-neutral-500">© {new Date().getFullYear()} QueueDine. All rights reserved.</p>
         </div>
       </footer>
     </div>

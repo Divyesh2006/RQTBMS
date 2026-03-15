@@ -1,6 +1,6 @@
 import { useQuery } from '@tanstack/react-query';
 import { motion } from 'framer-motion';
-import { Calendar, Users, Clock, CheckCircle, XCircle, Phone } from 'lucide-react';
+import { Calendar, Users, Clock, CheckCircle, Phone } from 'lucide-react';
 import { Card, CardContent, CardHeader, CardTitle, Badge, Skeleton } from '@/components/ui';
 import { restaurantService } from '@/services/restaurantService';
 import { useAuthStore } from '@/store/authStore';
@@ -35,7 +35,7 @@ export function BookingsPage() {
       case 'COMPLETED':
         return 'default';
       case 'CANCELLED':
-        return 'error';
+        return 'danger';
       default:
         return 'default';
     }

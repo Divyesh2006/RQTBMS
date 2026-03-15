@@ -1,36 +1,67 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { motion, AnimatePresence } from 'framer-motion';
 import {
-  Clock,
-  Users,
   Bell,
-  Stars,
-  CheckCircle,
-  AlertCircle,
+  CheckCircle2,
+  LogOut,
   MapPin,
-  ArrowRight,
-  Gift,
+  Sparkles,
+  Users,
+  ChefHat,
 } from 'lucide-react';
-import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
-import { Button, Card, CardContent, Badge, Skeleton, Modal } from '@/components/ui';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import confetti from 'canvas-confetti';
+
+import { Badge, Button, Card, CardContent, Modal } from '@/components/ui';
 import { customerService } from '@/services/customerService';
 import { useSocket } from '@/hooks/useSocket';
-import confetti from 'canvas-confetti';
+import type { Order } from '@/types';
+import { formatPortionLabel, isPortionSize } from '@/utils/portionPricing';
+
+interface LiveQueueUpdate {
+  currentPosition: number;
+  peopleAhead: number;
+  totalInQueue: number;
+  estimatedWaitTime: number;
+  availableTables: number;
+  canLeave: boolean;
+}
+
+interface BillPaidData {
+  redirect: boolean;
+  tableNumber: string;
+  subtotal: number;
+  tax: number;
+  total: number;
+  paymentStatus: string;
+  message: string;
+  orders: any[];
+}
 
 export function QueueStatusPage() {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const { socket, on } = useSocket();
+
   const [showLeaveConfirm, setShowLeaveConfirm] = useState(false);
   const [arrivalTimeLeft, setArrivalTimeLeft] = useState<number | null>(null);
   const [showCelebration, setShowCelebration] = useState(false);
-  const [retentionOffer, setRetentionOffer] = useState<any>(null);
+  const [liveUpdate, setLiveUpdate] = useState<LiveQueueUpdate | null>(null);
+  const [showBillPaidSuccess, setShowBillPaidSuccess] = useState(false);
+  const [billData, setBillData] = useState<BillPaidData | null>(null);
 
   const { data: queueData, isLoading } = useQuery({
     queryKey: ['myQueue'],
     queryFn: () => customerService.getMyQueueStatus(),
     refetchInterval: 10000,
+  });
+
+  const { data: activeOrders } = useQuery<Order[]>({
+    queryKey: ['myOrders'],
+    queryFn: () => customerService.getOrderHistory(),
+    enabled: queueData?.status === 'SEATED',
+    select: (orders) => orders.filter((o: Order) => !['COMPLETED', 'CANCELLED'].includes(o.status)),
+    refetchInterval: 6000,
   });
 
   const { data: recommendations } = useQuery({
@@ -48,360 +79,344 @@ export function QueueStatusPage() {
   });
 
   useEffect(() => {
-    if (socket) {
-      const refresh = () => queryClient.invalidateQueries({ queryKey: ['myQueue'] });
+    if (!socket) return;
 
-      const unsubscribe1 = on('queue:called', () => {
-        refresh();
-        triggerCelebration();
+    const refresh = () => {
+      queryClient.invalidateQueries({ queryKey: ['myQueue'] });
+      queryClient.invalidateQueries({ queryKey: ['myOrders'] });
+    };
+
+    const u1 = on('queue:called', () => {
+      refresh();
+      setShowCelebration(true);
+      confetti({
+        particleCount: 180,
+        spread: 70,
+        origin: { y: 0.65 },
+        colors: ['#2830D6', '#16D9DD', '#10B981', '#FFFFFF'],
       });
-
-      const unsubscribe2 = on('queue:seated', refresh);
-      const unsubscribe3 = on('queue:updated', refresh);
-
-      const unsubscribe4 = on('retention:offer', (data: any) => {
-        setRetentionOffer(data);
-      });
-
-      return () => {
-        unsubscribe1?.();
-        unsubscribe2?.();
-        unsubscribe3?.();
-        unsubscribe4?.();
-      };
-    }
-  }, [socket, queryClient, on]);
-
-  const triggerCelebration = () => {
-    setShowCelebration(true);
-    confetti({
-      particleCount: 150,
-      spread: 70,
-      origin: { y: 0.6 },
-      colors: ['#FFD700', '#FFA500', '#FF4500']
     });
-  };
+    const u2 = on('queue:seated', refresh);
+    const u3 = on('queue:updated', refresh);
+    const u4 = on('order:updated', () => queryClient.invalidateQueries({ queryKey: ['myOrders'] }));
+    const u5 = on('order:item:updated', () => queryClient.invalidateQueries({ queryKey: ['myOrders'] }));
+    const u6 = on('queue:live-update', (data: LiveQueueUpdate) => setLiveUpdate(data));
+    const u7 = on('bill:paid', (data: BillPaidData) => {
+      setBillData(data);
+      setShowBillPaidSuccess(true);
+      confetti({
+        particleCount: 260,
+        spread: 90,
+        origin: { y: 0.6 },
+        colors: ['#10B981', '#22C55E', '#16D9DD', '#2830D6'],
+      });
+      refresh();
+      setTimeout(() => {
+        setShowBillPaidSuccess(false);
+        navigate('/orders');
+      }, 5000);
+    });
+
+    return () => {
+      u1?.();
+      u2?.();
+      u3?.();
+      u4?.();
+      u5?.();
+      u6?.();
+      u7?.();
+    };
+  }, [socket, on, navigate, queryClient]);
 
   useEffect(() => {
     let interval: NodeJS.Timeout;
+
     if (queueData?.status === 'CALLED' && queueData.arrivalDeadlineAt) {
       const deadline = new Date(queueData.arrivalDeadlineAt).getTime();
       interval = setInterval(() => {
-        const now = new Date().getTime();
-        const diff = Math.max(0, Math.floor((deadline - now) / 1000));
+        const diff = Math.max(0, Math.floor((deadline - Date.now()) / 1000));
         setArrivalTimeLeft(diff);
         if (diff === 0) clearInterval(interval);
       }, 1000);
     }
+
     return () => clearInterval(interval);
   }, [queueData]);
 
   const formatCountdown = (seconds: number) => {
-    const mins = Math.floor(seconds / 60);
-    const secs = seconds % 60;
-    return `${mins}:${secs.toString().padStart(2, '0')}`;
+    const m = Math.floor(seconds / 60);
+    const s = (seconds % 60).toString().padStart(2, '0');
+    return `${m}:${s}`;
   };
 
   const queue = queueData;
+  const isWaiting = queue?.status === 'WAITING';
+  const isNearBy = queue?.status === 'NEAR_BY';
+  const isCalled = queue?.status === 'CALLED';
+  const isSeated = queue?.status === 'SEATED';
+  const isCompleted = queue?.status === 'COMPLETED';
+
+  const displayPosition =
+    liveUpdate?.currentPosition ??
+    queue?.currentPosition ??
+    queue?.position ??
+    queue?.queuePosition ??
+    0;
+  const displayEta = liveUpdate?.estimatedWaitTime ?? queue?.estimatedWaitTime ?? 15;
+  const displayAhead = liveUpdate?.peopleAhead ?? Math.max(0, displayPosition - 1);
+  const canLeaveQueue = liveUpdate?.canLeave ?? queue?.canLeave ?? (isWaiting || isNearBy);
+  const queueStatusLabel = isCalled
+    ? 'Called'
+    : isSeated
+      ? 'Seated'
+      : isNearBy
+        ? 'Nearby'
+        : isCompleted
+          ? 'Completed'
+          : 'In Queue';
+
+  const steps = useMemo(() => {
+    const currentStep = isSeated || isCompleted ? 3 : isCalled ? 2 : queue ? 1 : 0;
+    return [
+      { label: 'Joined', done: currentStep >= 0 },
+      { label: 'Waiting', done: currentStep >= 1 },
+      { label: 'Called', done: currentStep >= 2 },
+      { label: 'Seated', done: currentStep >= 3 },
+    ];
+  }, [isCalled, isSeated, isCompleted, queue]);
 
   if (isLoading) {
     return (
-      <div className="space-y-6 max-w-lg mx-auto p-4">
-        <Skeleton className="h-48 rounded-2xl" />
-        <Skeleton className="h-32 rounded-xl" />
+      <div className="min-h-[70vh] flex items-center justify-center">
+        <Card className="w-full max-w-md text-center">
+          <CardContent className="p-10 space-y-4">
+            <div className="w-16 h-16 mx-auto rounded-3xl bg-primary-50 border border-primary-100 flex items-center justify-center animate-pulse">
+              <Users className="w-8 h-8 text-primary" />
+            </div>
+            <p className="text-sm font-semibold text-neutral-500 uppercase tracking-[0.14em]">Loading Queue Status</p>
+          </CardContent>
+        </Card>
       </div>
     );
   }
 
   if (!queue) {
     return (
-      <div className="text-center py-20 max-w-lg mx-auto p-4">
-        <motion.div
-          initial={{ scale: 0.8, opacity: 0 }}
-          animate={{ scale: 1, opacity: 1 }}
-          className="w-24 h-24 bg-neutral-100 rounded-full flex items-center justify-center mx-auto mb-6"
-        >
-          <Users className="w-12 h-12 text-neutral-400" />
-        </motion.div>
-        <h2 className="text-2xl font-bold text-neutral-900 mb-2">
-          Queue is Empty
-        </h2>
-        <p className="text-neutral-600 mb-8">
-          Join a restaurant queue to see your live status and AI-powered wait estimates here.
-        </p>
-        <Button size="lg" className="px-8" onClick={() => navigate('/home')}>Find a Table</Button>
+      <div className="min-h-[70vh] flex items-center justify-center">
+        <Card className="w-full max-w-lg text-center border-neutral-200">
+          <CardContent className="p-10">
+            <div className="w-20 h-20 mx-auto rounded-3xl bg-neutral-100 border border-neutral-200 flex items-center justify-center mb-5">
+              <ChefHat className="w-10 h-10 text-neutral-400" />
+            </div>
+            <h2 className="text-3xl font-heading font-bold text-neutral-900 tracking-tight mb-2">Not in any queue</h2>
+            <p className="text-neutral-500 mb-8">Find a restaurant and join a queue to track your live position here.</p>
+            <Button size="lg" onClick={() => navigate('/home')}>Find a Restaurant</Button>
+          </CardContent>
+        </Card>
       </div>
     );
   }
 
-  const getConfidenceColor = (level: string) => {
-    switch (level?.toLowerCase()) {
-      case 'high': return 'bg-success/10 text-success border-success/20';
-      case 'medium': return 'bg-yellow-100 text-yellow-600 border-yellow-200';
-      default: return 'bg-red-100 text-red-600 border-red-200';
-    }
-  };
-
   return (
-    <div className="pb-24 max-w-lg mx-auto p-4 md:pt-8">
-      {/* AI Confidence Badge */}
-      <motion.div
-        initial={{ opacity: 0, y: -10 }}
-        animate={{ opacity: 1, y: 0 }}
-        className="flex justify-center mb-4"
-      >
-        <Badge variant="default" className={`flex items-center gap-1.5 py-1 px-3 ${getConfidenceColor(queue.aiConfidence || 'medium')}`}>
-          <Stars className="w-3.5 h-3.5" />
-          AI Confidence: {queue.aiConfidence || 'Medium'}
-        </Badge>
-      </motion.div>
-
-      {/* Main Status Card */}
-      <Card className="overflow-hidden mb-6 border-none shadow-xl rounded-3xl">
-        <div className={`p-8 text-center relative overflow-hidden ${queue.status === 'CALLED' ? 'bg-amber-500' : 'bg-neutral-900'
-          } text-white`}>
-          {/* Background Decorative patterns */}
-          <div className="absolute top-0 left-0 w-full h-full opacity-10 pointer-events-none">
-            <div className="absolute top-[-20%] left-[-10%] w-64 h-64 border-4 border-white rounded-full"></div>
-            <div className="absolute bottom-[-10%] right-[-5%] w-48 h-48 border-4 border-white rounded-full"></div>
-          </div>
-
-          <div className="relative z-10">
-            <h3 className="text-white/70 font-medium mb-1">{queue.restaurant?.name}</h3>
-
-            <div className="flex justify-center my-6">
-              {queue.status === 'CALLED' || queue.status === 'SEATED' ? (
-                <motion.div
-                  initial={{ scale: 0.5, rotate: -20 }}
-                  animate={{ scale: 1, rotate: 0 }}
-                  className="w-32 h-32 bg-white/20 backdrop-blur-md rounded-full flex items-center justify-center border-4 border-white/30"
-                >
-                  {queue.status === 'SEATED' ? <CheckCircle className="w-16 h-16" /> : <Bell className="w-16 h-16" />}
-                </motion.div>
-              ) : (
-                <div className="relative w-40 h-40">
-                  <svg className="w-full h-full transform -rotate-90">
-                    <circle
-                      cx="80"
-                      cy="80"
-                      r="70"
-                      stroke="currentColor"
-                      strokeWidth="8"
-                      fill="transparent"
-                      className="text-white/10"
-                    />
-                    <motion.circle
-                      cx="80"
-                      cy="80"
-                      r="70"
-                      stroke="currentColor"
-                      strokeWidth="8"
-                      fill="transparent"
-                      strokeDasharray="440"
-                      initial={{ strokeDashoffset: 440 }}
-                      animate={{ strokeDashoffset: 440 * (1 - (queue.position / 10)) }}
-                      className="text-white"
-                    />
-                  </svg>
-                  <div className="absolute inset-0 flex flex-col items-center justify-center">
-                    <span className="text-5xl font-black">#{(queue.position ?? 0).toString()}</span>
-                    <span className="text-xs font-medium uppercase tracking-widest text-white/60">Position</span>
-                  </div>
-                </div>
-              )}
+    <div className="pb-28 space-y-5">
+      <Card className="overflow-hidden p-0 border-neutral-200">
+        <div className="bg-gradient-to-r from-primary to-primary-700 text-white p-5">
+          <div className="flex items-start justify-between gap-3">
+            <div>
+              <p className="text-[11px] uppercase tracking-[0.14em] text-white/75 font-semibold">Live ETA</p>
+              <h2 className="text-2xl font-heading font-bold tracking-tight">{queue.restaurant?.name || 'Restaurant'}</h2>
+              <p className="text-xs text-white/80 mt-1 inline-flex items-center gap-1">
+                <MapPin className="w-3 h-3" /> {queue.restaurant?.address || 'Location updating'}
+              </p>
             </div>
-
-            <h2 className="text-2xl font-bold mb-2">
-              {queue.status === 'WAITING' ? `~${queue.estimatedWaitTime || 15} mins remaining` :
-                queue.status === 'CALLED' ? "Your Table is Ready!" : "Welcome!"}
-            </h2>
-
-            <p className="text-white/70 max-w-[250px] mx-auto text-sm">
-              {queue.status === 'WAITING' ?
-                `AI predicts you will be seated at table ${queue.aiLikelyTable || 'soon'}.` :
-                "Proceed to the host stand to be seated."}
-            </p>
+            <Badge className="bg-white/15 text-white border-white/30">{queueStatusLabel}</Badge>
           </div>
         </div>
 
-        <CardContent className="p-6 bg-white">
-          <div className="grid grid-cols-2 gap-4">
-            <div className="p-4 bg-neutral-50 rounded-2xl border border-neutral-100">
-              <div className="flex items-center gap-2 text-neutral-500 mb-1">
-                <Users className="w-4 h-4" />
-                <span className="text-xs font-medium uppercase">Party</span>
-              </div>
-              <p className="text-xl font-bold text-neutral-900">{queue.partySize} Guests</p>
+        <CardContent className="p-5 bg-white">
+          <div className="grid grid-cols-3 gap-3 mb-5">
+            <div className="rounded-2xl border border-neutral-200 p-3 text-center bg-neutral-50">
+              <p className="text-3xl font-heading font-bold text-primary">#{displayPosition}</p>
+              <p className="text-xs text-neutral-500 uppercase tracking-[0.1em] font-semibold">Position</p>
             </div>
-            <div className="p-4 bg-neutral-50 rounded-2xl border border-neutral-100">
-              <div className="flex items-center gap-2 text-neutral-500 mb-1">
-                <Clock className="w-4 h-4" />
-                <span className="text-xs font-medium uppercase">Joined</span>
-              </div>
-              <p className="text-xl font-bold text-neutral-900">
-                {new Date(queue.joinedAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
+            <div className="rounded-2xl border border-neutral-200 p-3 text-center bg-neutral-50">
+              <p className="text-3xl font-heading font-bold text-neutral-900">{displayAhead}</p>
+              <p className="text-xs text-neutral-500 uppercase tracking-[0.1em] font-semibold">Ahead</p>
+            </div>
+            <div className="rounded-2xl border border-neutral-200 p-3 text-center bg-neutral-50">
+              <p className="text-3xl font-heading font-bold text-neutral-900">{displayEta}</p>
+              <p className="text-xs text-neutral-500 uppercase tracking-[0.1em] font-semibold">Mins</p>
+            </div>
+          </div>
+
+          <div className="rounded-2xl border border-primary-100 bg-primary-50 p-4 flex items-start gap-3">
+            <div className="w-8 h-8 rounded-xl bg-white flex items-center justify-center border border-primary-100">
+              <Sparkles className="w-4 h-4 text-primary" />
+            </div>
+            <div>
+              <p className="text-sm font-bold text-primary">Queue Intelligence</p>
+              <p className="text-xs text-primary/80 mt-0.5">
+                {liveUpdate
+                  ? `Real-time tracking active • ${liveUpdate.totalInQueue} in queue • ${liveUpdate.availableTables} tables available`
+                  : `AI confidence: ${queue.aiConfidence || 'medium'} • likely table: ${queue.aiLikelyTable || 'auto-assigned'}`}
               </p>
+            </div>
+          </div>
+
+          <div className="mt-6">
+            <div className="flex items-center justify-between mb-3">
+              <p className="text-xs uppercase tracking-[0.12em] text-neutral-500 font-semibold">Queue Journey</p>
+              <Badge size="sm">Step {isSeated || isCompleted ? 4 : isCalled ? 3 : 2} of 4</Badge>
+            </div>
+            <div className="grid grid-cols-4 gap-2">
+              {steps.map((step) => (
+                <div key={step.label} className="text-center">
+                  <div className={`w-8 h-8 mx-auto rounded-full flex items-center justify-center border ${step.done ? 'bg-primary border-primary text-white' : 'bg-white border-neutral-200 text-neutral-400'}`}>
+                    {step.done ? <CheckCircle2 className="w-4 h-4" /> : <span className="text-[10px] font-bold">•</span>}
+                  </div>
+                  <p className="text-[10px] mt-1.5 text-neutral-500 font-semibold">{step.label}</p>
+                </div>
+              ))}
             </div>
           </div>
         </CardContent>
       </Card>
 
-      {/* AI Recommended For You */}
-      <AnimatePresence>
-        {queue.status === 'WAITING' && recommendations?.data?.length > 0 && (
-          <motion.div
-            initial={{ opacity: 0, y: 20 }}
-            animate={{ opacity: 1, y: 0 }}
-            className="mb-6"
-          >
-            <div className="flex items-center gap-2 mb-4 px-2">
-              <Stars className="w-5 h-5 text-primary" />
-              <h3 className="font-bold text-neutral-900">Recommended For You</h3>
+      {isCalled && arrivalTimeLeft !== null && (
+        <Card className="border-amber-200 bg-amber-50">
+          <CardContent className="p-5 text-center">
+            <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-amber-100 text-amber-800 border border-amber-200 text-xs font-semibold uppercase tracking-[0.1em]">
+              <Bell className="w-3.5 h-3.5" /> Called Now
             </div>
-            <div className="space-y-3">
-              {recommendations.data.map((item: any) => (
-                <Card key={item.id} className="overflow-hidden border-primary/10 bg-white hover:border-primary/30 transition-colors">
-                  <CardContent className="p-3 flex gap-3">
-                    <img src={item.imageUrl} className="w-16 h-16 rounded-lg object-cover" />
-                    <div className="flex-1">
-                      <h4 className="font-semibold text-sm">{item.name}</h4>
-                      <p className="text-[10px] text-primary/60 font-medium mb-2">{item.recommendationReason}</p>
-                      <div className="flex justify-between items-center">
-                        <span className="font-bold text-sm">₹{item.price}</span>
-                        <Button size="sm" className="h-7 px-3 text-[10px]" onClick={() => navigate(`/restaurant/${queue.restaurantId}`)}>
-                          Add to Order
-                        </Button>
-                      </div>
-                    </div>
-                  </CardContent>
-                </Card>
-              ))}
+            <h3 className="text-4xl font-heading font-bold text-amber-700 mt-3 tabular-nums">{formatCountdown(arrivalTimeLeft)}</h3>
+            <p className="text-sm text-amber-800 mt-1">Please arrive at the host stand soon.</p>
+          </CardContent>
+        </Card>
+      )}
+
+      {isNearBy && (
+        <Card className="border-sky-200 bg-sky-50">
+          <CardContent className="p-5 text-center">
+            <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-sky-100 text-sky-800 border border-sky-200 text-xs font-semibold uppercase tracking-[0.1em]">
+              <MapPin className="w-3.5 h-3.5" /> You&apos;re Nearby
             </div>
-          </motion.div>
-        )}
-      </AnimatePresence>
+            <p className="text-sm text-sky-800 mt-2">Stay close to the host stand. Your table may be called soon.</p>
+          </CardContent>
+        </Card>
+      )}
 
-      <Button
-        variant="ghost"
-        className="w-full text-red-500 hover:text-red-600 hover:bg-red-50"
-        onClick={() => setShowLeaveConfirm(true)}
-      >
-        Leave the Queue
-      </Button>
-
-      {/* Celebration & Arrival Sheet */}
-      <AnimatePresence>
-        {showCelebration && (
-          <motion.div
-            initial={{ y: '100%' }}
-            animate={{ y: 0 }}
-            exit={{ y: '100%' }}
-            className="fixed inset-0 z-50 flex items-end justify-center bg-black/60 p-4"
-          >
-            <motion.div className="bg-white w-full max-w-lg rounded-t-[2.5rem] p-8 pb-12 shadow-2xl overflow-hidden relative">
-              <div className="absolute top-0 left-1/2 -translate-x-1/2 mt-3 w-12 h-1.5 bg-neutral-200 rounded-full"></div>
-
-              <div className="text-center mt-4">
-                <div className="inline-flex p-4 bg-amber-100 rounded-full mb-6">
-                  <Users className="w-10 h-10 text-amber-600" />
-                </div>
-                <h2 className="text-3xl font-black text-neutral-900 mb-2">You're Up!</h2>
-                <div className="flex items-center justify-center gap-2 mb-6">
-                  <Badge className="bg-neutral-900 text-white px-4 py-1.5 text-lg rounded-full">
-                    Table {queue.table?.tableNumber || queue.aiLikelyTable || 'Ready'}
-                  </Badge>
-                </div>
-
-                <div className="bg-neutral-50 rounded-3xl p-6 mb-8">
-                  <p className="text-neutral-500 font-medium mb-1">Arrival Deadline</p>
-                  <p className="text-4xl font-black text-neutral-900 tabular-nums">
-                    {arrivalTimeLeft ? formatCountdown(arrivalTimeLeft) : '0:00'}
-                  </p>
-                  <div className="w-full h-2 bg-neutral-200 rounded-full mt-4 overflow-hidden">
-                    <motion.div
-                      initial={{ width: '100%' }}
-                      animate={{ width: 0 }}
-                      transition={{ duration: arrivalTimeLeft || 300, ease: 'linear' }}
-                      className="h-full bg-amber-500"
-                    />
+      {(isWaiting || isNearBy) && recommendations?.data?.length > 0 && (
+        <Card className="border-neutral-200">
+          <CardContent className="p-5">
+            <div className="flex items-center justify-between mb-3">
+              <h3 className="text-lg font-heading font-bold text-neutral-900">AI Smart Picks</h3>
+              <Badge variant="secondary">Order Ahead</Badge>
+            </div>
+            <div className="grid sm:grid-cols-2 gap-3">
+              {recommendations.data.slice(0, 4).map((item: any) => (
+                <div key={item.id} className="rounded-2xl border border-neutral-200 p-3 bg-white">
+                  <p className="font-bold text-sm text-neutral-900">{item.name}</p>
+                  <p className="text-xs text-neutral-500 mt-1 line-clamp-2">{item.recommendationReason}</p>
+                  <div className="mt-2 flex items-center justify-between">
+                    <span className="font-bold text-primary">₹{item.price}</span>
+                    <Button size="sm" variant="outline" onClick={() => navigate(`/restaurant/${queue.restaurantId}`)}>Add</Button>
                   </div>
                 </div>
+              ))}
+            </div>
+          </CardContent>
+        </Card>
+      )}
 
-                <div className="space-y-4">
-                  <Button
-                    size="lg"
-                    className="w-full h-16 text-lg rounded-2xl group"
-                    onClick={() => setShowCelebration(false)}
-                  >
-                    I'm on my way!
-                    <ArrowRight className="ml-2 w-5 h-5 group-hover:translate-x-1 transition-transform" />
-                  </Button>
-                  <p className="text-neutral-400 text-sm flex items-center justify-center gap-1.5">
-                    <MapPin className="w-4 h-4" />
-                    {queue.restaurant?.address || 'Restaurant Address'}
-                  </p>
+      {isSeated && activeOrders && activeOrders.length > 0 && (
+        <Card className="border-neutral-200">
+          <CardContent className="p-5 space-y-4">
+            <h3 className="text-lg font-heading font-bold text-neutral-900">Active Dishes</h3>
+            {activeOrders.map((order: Order) => (
+              <div key={order.id} className="rounded-2xl border border-neutral-200 p-3 bg-white">
+                <div className="flex items-center justify-between mb-2">
+                  <p className="font-bold text-neutral-900">Order #{order.id.slice(-6).toUpperCase()}</p>
+                  <Badge>{order.status}</Badge>
+                </div>
+                <div className="space-y-2">
+                  {order.items?.map((item) => (
+                    <div key={item.id} className="flex items-center justify-between text-sm">
+                      <span className="text-neutral-600">
+                        {item.quantity}x {item.menuItem?.name || 'Item'}
+                        {isPortionSize(item.customizations?.portionSize)
+                          ? ` (${formatPortionLabel(item.customizations.portionSize)})`
+                          : ''}
+                      </span>
+                      <Badge size="sm">{item.itemStatus || 'PENDING'}</Badge>
+                    </div>
+                  ))}
                 </div>
               </div>
-            </motion.div>
-          </motion.div>
-        )}
-      </AnimatePresence>
+            ))}
+          </CardContent>
+        </Card>
+      )}
 
-      {/* Leave Queue Confirmation */}
-      <Modal
-        isOpen={showLeaveConfirm}
-        onClose={() => setShowLeaveConfirm(false)}
-        title="Thinking of leaving?"
-      >
-        <div className="p-2">
-          <div className="flex items-center gap-3 p-4 bg-red-50 rounded-2xl mb-6">
-            <AlertCircle className="w-6 h-6 text-red-500" />
-            <p className="text-sm font-medium text-red-700">
-              Wait! You're only {queue.position || queue.queuePosition || 'a few'} steps away. If you leave, you'll lose your current spot.
-            </p>
+      <div className="fixed bottom-0 left-0 right-0 z-30 bg-white/90 backdrop-blur-xl border-t border-neutral-200 px-4 py-3">
+        <Button
+          fullWidth
+          variant="danger"
+          onClick={() => setShowLeaveConfirm(true)}
+          disabled={!canLeaveQueue}
+          leftIcon={<LogOut className="w-4 h-4" />}
+        >
+          {canLeaveQueue ? 'Leave Queue' : 'Cannot Leave Right Now'}
+        </Button>
+      </div>
+
+      <Modal isOpen={showLeaveConfirm} onClose={() => setShowLeaveConfirm(false)} title="Leave queue?">
+        <div className="space-y-4">
+          <div className="rounded-xl border border-red-200 bg-red-50 p-3 text-sm text-red-700">
+            <p className="font-semibold">You will lose your current position.</p>
+            <p className="text-red-600 mt-1">If you leave now, you need to rejoin from the end of the queue.</p>
           </div>
-          <div className="flex gap-4">
-            <Button
-              variant="outline"
-              className="flex-1 rounded-xl"
-              onClick={() => setShowLeaveConfirm(false)}
-            >
-              Wait a bit
-            </Button>
+          <div className="flex gap-3">
+            <Button variant="outline" fullWidth onClick={() => setShowLeaveConfirm(false)}>Stay</Button>
             <Button
               variant="danger"
-              className="flex-1 rounded-xl"
+              fullWidth
+              onClick={() => queue.id && leaveQueueMutation.mutate(queue.id)}
               isLoading={leaveQueueMutation.isPending}
-              onClick={() => leaveQueueMutation.mutate(queue.id)}
             >
-              Exit Queue
+              Leave
             </Button>
           </div>
         </div>
       </Modal>
 
-      {/* Retention Offer Modal */}
-      <Modal
-        isOpen={!!retentionOffer}
-        onClose={() => setRetentionOffer(null)}
-        title="A Special Treat for You!"
-      >
-        <div className="text-center p-4">
-          <div className="w-16 h-16 bg-primary/10 rounded-full flex items-center justify-center mx-auto mb-6">
-            <Gift className="w-8 h-8 text-primary" />
+      <Modal isOpen={showCelebration} onClose={() => setShowCelebration(false)} title="Your table is ready!">
+        <div className="text-center space-y-4">
+          <div className="w-16 h-16 mx-auto rounded-2xl bg-amber-100 border border-amber-200 flex items-center justify-center">
+            <Bell className="w-8 h-8 text-amber-600" />
           </div>
-          <h3 className="text-xl font-bold mb-2">We appreciate your patience!</h3>
-          <p className="text-neutral-600 mb-6">
-            {retentionOffer?.message || "Thanks for waiting with us. Here's a little something to make your wait better."}
+          <p className="text-neutral-700 font-medium">
+            Head to the host stand at <span className="font-bold">{queue.restaurant?.name}</span>.
           </p>
-          <div className="bg-primary/5 border border-primary/20 rounded-2xl p-6 mb-8">
-            <p className="text-sm text-primary font-bold uppercase tracking-widest mb-1">Your Reward</p>
-            <p className="text-2xl font-black text-neutral-900">{retentionOffer?.offer || "Free Appetizer"}</p>
-          </div>
-          <Button className="w-full h-14 rounded-xl text-lg" onClick={() => setRetentionOffer(null)}>
-            Accept Reward
-          </Button>
+          <Button fullWidth onClick={() => setShowCelebration(false)}>I&apos;m on my way</Button>
         </div>
+      </Modal>
+
+      <Modal isOpen={showBillPaidSuccess && !!billData} onClose={() => setShowBillPaidSuccess(false)} title="Payment Successful">
+        {billData && (
+          <div className="space-y-4">
+            <div className="rounded-2xl border border-emerald-200 bg-emerald-50 p-4">
+              <p className="text-sm text-emerald-700 font-semibold">Thank you for dining with us.</p>
+              <p className="text-xs text-emerald-600 mt-1">{billData.message}</p>
+            </div>
+            <div className="space-y-2 text-sm">
+              <div className="flex justify-between"><span className="text-neutral-500">Table</span><span className="font-semibold">{billData.tableNumber}</span></div>
+              <div className="flex justify-between"><span className="text-neutral-500">Subtotal</span><span className="font-semibold">₹{billData.subtotal.toFixed(2)}</span></div>
+              <div className="flex justify-between"><span className="text-neutral-500">Tax</span><span className="font-semibold">₹{billData.tax.toFixed(2)}</span></div>
+              <div className="flex justify-between pt-2 border-t border-neutral-200"><span className="font-semibold">Total Paid</span><span className="font-bold text-primary">₹{billData.total.toFixed(2)}</span></div>
+            </div>
+            <Button fullWidth onClick={() => navigate('/orders')}>View Order History</Button>
+          </div>
+        )}
       </Modal>
     </div>
   );

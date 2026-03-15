@@ -84,7 +84,9 @@ export class AIQueueService {
                 joined_at: q.joinedAt.toISOString(),
                 pre_ordered: false, // Simplified
                 has_accessibility_needs: q.has_accessibility_needs,
-                is_vip: q.is_vip
+                is_vip: q.is_vip,
+                proximity_status: q.proximityStatus,
+                arrival_deadline: q.arrivalDeadlineAt
             }))
         };
     }
@@ -137,53 +139,60 @@ export class AIQueueService {
         if (!tableObj || tableObj.status !== TableStatus.AVAILABLE) return null;
 
         const tableCapacity = tableObj.capacity;
-        let selectedEntry = null;
 
-        // Logic based on USER requirements:
-        // - Party size 1 -> 2-person table
-        // - Party size 3 -> 4-person table
-        // - If 4-seater is free, find the first 4-person party in queue even if a 2-person is ahead.
+        // Filter queue for those who could fit at this table
+        const candidates = snapshot.queue.filter(q => q.party_size <= tableCapacity);
+        if (candidates.length === 0) return null;
 
-        if (tableCapacity >= 4) {
-            // Prefer parties of 3 or 4 for larger tables
-            selectedEntry = snapshot.queue.find(q => q.party_size >= 3 && q.party_size <= tableCapacity);
+        // ARRIVAL DETECTION LOGIC:
+        // 1. First priority: The person at the front (most waiting) IF they are NEAR
+        // 2. If first person is FAR, check if they missed their 5-min arrival deadline
+        // 3. If missed/far, find the next person of the same party size who IS near.
 
-            // Fallback to smaller parties if no large parties are waiting and it's been empty? 
-            // The user instruction says "auto assign the table of 4 member who is first in the queue with party size of 4"
-            // if the first position is 2 member.
-            if (!selectedEntry) {
-                selectedEntry = snapshot.queue[0]; // If nobody of size 3-4, just take the first one?
-                // Or maybe don't auto-assign if we want to save it? 
-                // User said "also if... first position is 2... but table free for 4... then auto assign... party size of 4"
-                // This implies we SHOULD skip the 2 if a 4 is waiting.
-            }
-        } else if (tableCapacity >= 2) {
-            // Prefer parties of 1 or 2
-            selectedEntry = snapshot.queue.find(q => q.party_size <= 2);
-            if (!selectedEntry) {
-                selectedEntry = snapshot.queue[0]; // Take whoever is next if no small parties
-            }
-        } else {
-            selectedEntry = snapshot.queue[0];
-        }
+        const topEntry = candidates[0];
+        const isTopEntryNear = topEntry.proximity_status === 'NEAR' || topEntry.proximity_status === 'ARRIVED';
 
-        if (!selectedEntry) return null;
-
-        // Ensure the table can actually fit them
-        if (tableCapacity < selectedEntry.party_size) {
-            // If the selected entry doesn't fit (e.g. party of 6 for table of 4), search for the first one that fits
-            selectedEntry = snapshot.queue.find(q => q.party_size <= tableCapacity) || null;
-        }
-
-        if (selectedEntry) {
+        // If the top person is near, they get the table regardless
+        if (isTopEntryNear) {
             return {
                 should_allocate: true,
-                queue_id: selectedEntry.id,
-                reason: `Table ${tableObj.tableNumber} (cap ${tableObj.capacity}) is the best match for party of ${selectedEntry.party_size}.`
+                queue_id: topEntry.id,
+                reason: `Top of queue and NEAR restaurant. Table ${tableObj.tableNumber} assigned.`
             };
         }
 
-        return null;
+        // If top person is FAR, check if we should skip them
+        const fiveMinsPassed = topEntry.arrival_deadline && new Date() > new Date(topEntry.arrival_deadline);
+
+        if (fiveMinsPassed || topEntry.proximity_status === 'FAR') {
+            // Find the next person who IS near and has the same party size
+            const nextBestMatch = candidates.find(q =>
+                q.id !== topEntry.id &&
+                q.party_size === topEntry.party_size &&
+                (q.proximity_status === 'NEAR' || q.proximity_status === 'ARRIVED')
+            );
+
+            if (nextBestMatch) {
+                // We skip the top person for now because they are far/slow
+                return {
+                    should_allocate: true,
+                    queue_id: nextBestMatch.id,
+                    reason: `Skipped #${topEntry.position} (Party of ${topEntry.party_size}) because they are FAR/Late. Optimized for #${nextBestMatch.position} who is NEAR.`
+                };
+            }
+        }
+
+        // Fallback: If no "Near" person matches, we still give it to the top person (or wait for them)
+        // For strictly "auto-seating", we might only auto-seat if they are NEAR.
+        if (isTopEntryNear) {
+            return {
+                should_allocate: true,
+                queue_id: topEntry.id,
+                reason: `Standard allocation for Table ${tableObj.tableNumber}.`
+            };
+        }
+
+        return null; // Don't auto-assign yet if they are far?
     }
 
     async predictTableVacancies(restaurantId: string): Promise<void> {

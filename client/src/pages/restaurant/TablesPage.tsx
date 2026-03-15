@@ -38,7 +38,15 @@ import { restaurantService } from '@/services/restaurantService';
 import { useAuthStore } from '@/store/authStore';
 import { useSocket } from '@/hooks/useSocket';
 import { cn } from '@/utils/cn';
-import type { Table } from '@/types';
+import {
+  formatPortionLabel,
+  getAvailablePortions,
+  getCartItemId,
+  getDefaultPortion,
+  getPortionPrice,
+  isPortionSize,
+} from '@/utils/portionPricing';
+import type { PortionSize, Table } from '@/types';
 import toast from 'react-hot-toast';
 
 export function TablesPage() {
@@ -55,6 +63,10 @@ export function TablesPage() {
   const [showOrderModal, setShowOrderModal] = useState<Table | null>(null);
   const [isSelectionMode, setIsSelectionMode] = useState(false);
   const [showBillPreviewForTable, setShowBillPreviewForTable] = useState<Table | null>(null);
+  const [showManualCustomerModal, setShowManualCustomerModal] = useState<Table | null>(null);
+  const [manualCustomerName, setManualCustomerName] = useState('');
+  const [manualCustomerPhone, setManualCustomerPhone] = useState('');
+  const [manualCustomerPartySize, setManualCustomerPartySize] = useState(2);
 
   const { data: tables, isLoading } = useQuery({
     queryKey: ['tables', restaurantId],
@@ -87,8 +99,38 @@ export function TablesPage() {
     },
   });
 
+  const createManualCustomerMutation = useMutation({
+    mutationFn: async ({ name, phone, partySize, tableId }: { name: string; phone: string; partySize: number; tableId: string }) => {
+      // Create a walk-in customer record
+      const customer = await restaurantService.createWalkInCustomer(restaurantId!, name, phone, partySize, tableId);
+      return customer;
+    },
+    onSuccess: (data) => {
+      queryClient.invalidateQueries({ queryKey: ['tables', restaurantId] });
+      setShowManualCustomerModal(null);
+      setManualCustomerName('');
+      setManualCustomerPhone('');
+      setManualCustomerPartySize(2);
+      toast.success(`Customer "${data.customer.fullName}" seated successfully!`);
+    },
+    onError: (error: any) => {
+      toast.error(error.response?.data?.message || 'Failed to seat customer');
+    },
+  });
+
   const createOrderMutation = useMutation({
-    mutationFn: (data: { tableId: string; items: { menuItemId: string; quantity: number }[] }) =>
+    mutationFn: (data: {
+      tableId: string;
+      items: {
+        menuItemId: string;
+        quantity: number;
+        customizations?: {
+          portionSize?: PortionSize;
+          [key: string]: any;
+        };
+        notes?: string;
+      }[];
+    }) =>
       restaurantService.createOrder(restaurantId!, data.tableId, data.items),
     onSuccess: (_, variables) => {
       queryClient.invalidateQueries({ queryKey: ['tables', restaurantId] });
@@ -142,10 +184,15 @@ export function TablesPage() {
   }, [socket, restaurantId, queryClient, on, joinRestaurantManagement]);
 
   const handleStatusChange = (table: Table, newStatus: Table['status']) => {
-    updateTableMutation.mutate({
-      tableId: table.id,
-      data: { status: newStatus },
-    });
+    // If setting to OCCUPIED, prompt for customer details
+    if (newStatus === 'OCCUPIED' && table.status !== 'OCCUPIED') {
+      setShowManualCustomerModal(table);
+    } else {
+      updateTableMutation.mutate({
+        tableId: table.id,
+        data: { status: newStatus },
+      });
+    }
   };
 
   const tableList = tables?.data || [];
@@ -575,6 +622,112 @@ export function TablesPage() {
         restaurantId={restaurantId || ''} // Assuming restaurantId is available
         isGenerating={generateBillMutation.isPending}
       />
+
+      {/* Manual Customer Seating Modal */}
+      <Modal
+        isOpen={!!showManualCustomerModal}
+        onClose={() => {
+          setShowManualCustomerModal(null);
+          setManualCustomerName('');
+          setManualCustomerPhone('');
+          setManualCustomerPartySize(2);
+        }}
+        title={`Walk-in Customer - Table ${showManualCustomerModal?.number || ''}`}
+      >
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            if (showManualCustomerModal) {
+              createManualCustomerMutation.mutate({
+                name: manualCustomerName,
+                phone: manualCustomerPhone,
+                partySize: manualCustomerPartySize,
+                tableId: showManualCustomerModal.id,
+              });
+            }
+          }}
+          className="space-y-6 p-2"
+        >
+          <div className="bg-primary/5 border border-primary/20 rounded-2xl p-4">
+            <p className="text-xs font-bold text-primary mb-1">Walk-in Customer</p>
+            <p className="text-xs text-neutral-600 leading-relaxed">
+              Enter customer details for manual seating at Table {showManualCustomerModal?.number}.
+            </p>
+          </div>
+
+          <Input
+            label="Customer Name"
+            value={manualCustomerName}
+            onChange={(e) => setManualCustomerName(e.target.value)}
+            placeholder="e.g., John Smith"
+            required
+            className="h-12 text-base font-semibold rounded-xl"
+          />
+
+          <Input
+            label="Phone Number"
+            value={manualCustomerPhone}
+            onChange={(e) => setManualCustomerPhone(e.target.value)}
+            placeholder="e.g., +1 234-567-8900"
+            type="tel"
+            className="h-12 rounded-xl"
+          />
+
+          <div className="bg-neutral-50 p-4 rounded-2xl border border-neutral-100">
+            <label className="block text-xs font-black text-neutral-400 uppercase tracking-widest mb-3">
+              Party Size
+            </label>
+            <div className="flex items-center justify-between">
+              <button
+                type="button"
+                onClick={() => setManualCustomerPartySize(Math.max(1, manualCustomerPartySize - 1))}
+                className="w-12 h-12 rounded-xl bg-white border border-neutral-200 shadow-sm flex items-center justify-center font-bold text-xl hover:bg-neutral-50"
+              >
+                -
+              </button>
+              <span className="text-4xl font-black w-24 text-center">
+                {manualCustomerPartySize}
+              </span>
+              <button
+                type="button"
+                onClick={() => setManualCustomerPartySize(Math.min(showManualCustomerModal?.capacity || 10, manualCustomerPartySize + 1))}
+                className="w-12 h-12 rounded-xl bg-white border border-neutral-200 shadow-sm flex items-center justify-center font-bold text-xl hover:bg-neutral-50"
+              >
+                +
+              </button>
+            </div>
+            {showManualCustomerModal && manualCustomerPartySize > showManualCustomerModal.capacity && (
+              <p className="text-xs text-amber-600 font-bold mt-2 text-center">
+                ⚠️ Party size exceeds table capacity ({showManualCustomerModal.capacity})
+              </p>
+            )}
+          </div>
+
+          <div className="flex gap-4 pt-4">
+            <Button
+              type="button"
+              variant="ghost"
+              className="flex-1 h-12 rounded-xl"
+              onClick={() => {
+                setShowManualCustomerModal(null);
+                setManualCustomerName('');
+                setManualCustomerPhone('');
+                setManualCustomerPartySize(2);
+              }}
+            >
+              Cancel
+            </Button>
+            <Button
+              type="submit"
+              className="flex-1 h-12 rounded-xl shadow-lg shadow-primary/20"
+              isLoading={createManualCustomerMutation.isPending}
+              disabled={!manualCustomerName || manualCustomerPartySize < 1}
+            >
+              Seat Customer
+            </Button>
+          </div>
+        </form>
+      </Modal>
     </div>
   );
 }
@@ -593,12 +746,33 @@ function OrderModal({
   onClose: () => void;
   table: Table | null;
   menu: any[];
-  onSubmit: (items: { menuItemId: string; quantity: number }[]) => void;
+  onSubmit: (
+    items: {
+      menuItemId: string;
+      quantity: number;
+      customizations?: {
+        portionSize?: PortionSize;
+        [key: string]: any;
+      };
+      notes?: string;
+    }[]
+  ) => void;
   onGenerateBill: () => void;
   isSubmitting: boolean;
   isBilling: boolean;
 }) {
-  const [cart, setCart] = useState<{ [key: string]: number }>({});
+  const [cart, setCart] = useState<
+    Record<
+      string,
+      {
+        id: string;
+        menuItemId: string;
+        quantity: number;
+        portionSize?: PortionSize;
+        unitPrice: number;
+      }
+    >
+  >({});
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedCategory, setSelectedCategory] = useState<string | null>(null);
 
@@ -614,16 +788,49 @@ function OrderModal({
     enabled: !!table,
   });
 
-  const addToCart = (itemId: string) => {
-    setCart(prev => ({ ...prev, [itemId]: (prev[itemId] || 0) + 1 }));
+  const addToCart = (item: any, portionSize?: PortionSize) => {
+    const lineId = getCartItemId(item.id, portionSize);
+    const unitPrice = getPortionPrice(item, portionSize);
+
+    setCart((prev) => {
+      const existing = prev[lineId];
+
+      return {
+        ...prev,
+        [lineId]: existing
+          ? { ...existing, quantity: existing.quantity + 1 }
+          : {
+              id: lineId,
+              menuItemId: item.id,
+              quantity: 1,
+              portionSize,
+              unitPrice,
+            },
+      };
+    });
   };
 
-  const removeFromCart = (itemId: string) => {
-    setCart(prev => {
-      const newCart = { ...prev };
-      if (newCart[itemId] > 1) newCart[itemId]--;
-      else delete newCart[itemId];
-      return newCart;
+  const removeFromCart = (item: any, portionSize?: PortionSize) => {
+    const lineId = getCartItemId(item.id, portionSize);
+
+    setCart((prev) => {
+      const existing = prev[lineId];
+      if (!existing) {
+        return prev;
+      }
+
+      if (existing.quantity <= 1) {
+        const { [lineId]: _removed, ...rest } = prev;
+        return rest;
+      }
+
+      return {
+        ...prev,
+        [lineId]: {
+          ...existing,
+          quantity: existing.quantity - 1,
+        },
+      };
     });
   };
 
@@ -636,9 +843,8 @@ function OrderModal({
     return matchesSearch && matchesCategory;
   });
 
-  const total = Object.entries(cart).reduce((sum, [id, qty]) => {
-    const item = flattenedItems.find(i => i.id === id);
-    return sum + (item?.price || 0) * qty;
+  const total = Object.values(cart).reduce((sum, line) => {
+    return sum + line.unitPrice * line.quantity;
   }, 0);
 
   const existingTotal = tableOrders?.data?.reduce((sum: number, order: any) => sum + order.totalAmount, 0) || 0;
@@ -709,64 +915,134 @@ function OrderModal({
           {/* Items Grid */}
           <div className="flex-1 min-h-0 overflow-y-auto p-8 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-6 custom-scrollbar">
             <AnimatePresence>
-              {filteredItems.map(item => (
-                <motion.div
-                  key={item.id}
-                  layout
-                  initial={{ opacity: 0, scale: 0.95 }}
-                  animate={{ opacity: 1, scale: 1 }}
-                  exit={{ opacity: 0, scale: 0.95 }}
-                  whileHover={{ y: -4 }}
-                  className="group relative bg-white/5 border border-white/10 rounded-3xl p-5 hover:border-primary/50 hover:bg-white/[0.07] transition-all flex flex-col gap-4 shadow-xl"
-                >
-                  <div className="flex justify-between items-start">
-                    <div className="w-16 h-16 bg-white/5 rounded-2xl flex items-center justify-center overflow-hidden border border-white/10">
-                      {item.imageUrl ? (
-                        <img src={item.imageUrl} className="w-full h-full object-cover" alt={item.name} />
-                      ) : (
-                        <ChefHat className="w-8 h-8 text-white/10" />
+              {filteredItems.map((item) => {
+                const availablePortions = getAvailablePortions(item);
+                const defaultPortion = getDefaultPortion(item);
+                const defaultLineId = getCartItemId(item.id, defaultPortion);
+                const defaultQuantity = cart[defaultLineId]?.quantity || 0;
+                const fromPrice =
+                  availablePortions.length > 0
+                    ? Math.min(...availablePortions.map((portion) => getPortionPrice(item, portion)))
+                    : Number(item.price);
+
+                return (
+                  <motion.div
+                    key={item.id}
+                    layout
+                    initial={{ opacity: 0, scale: 0.95 }}
+                    animate={{ opacity: 1, scale: 1 }}
+                    exit={{ opacity: 0, scale: 0.95 }}
+                    whileHover={{ y: -4 }}
+                    className="group relative bg-white/5 border border-white/10 rounded-3xl p-5 hover:border-primary/50 hover:bg-white/[0.07] transition-all flex flex-col gap-4 shadow-xl"
+                  >
+                    <div className="flex justify-between items-start">
+                      <div className="w-16 h-16 bg-white/5 rounded-2xl flex items-center justify-center overflow-hidden border border-white/10">
+                        {item.imageUrl ? (
+                          <img src={item.imageUrl} className="w-full h-full object-cover" alt={item.name} />
+                        ) : (
+                          <ChefHat className="w-8 h-8 text-white/10" />
+                        )}
+                      </div>
+                      {item.isPopular && (
+                        <Badge className="bg-amber-500/10 text-amber-500 border-amber-500/20 text-[8px] font-black tracking-tighter px-3 py-1">
+                          <Flame className="w-3 h-3 mr-1" /> HOT
+                        </Badge>
                       )}
                     </div>
-                    {item.isPopular && (
-                      <Badge className="bg-amber-500/10 text-amber-500 border-amber-500/20 text-[8px] font-black tracking-tighter px-3 py-1">
-                        <Flame className="w-3 h-3 mr-1" /> HOT
-                      </Badge>
-                    )}
-                  </div>
 
-                  <div>
-                    <h4 className="text-sm font-black text-white group-hover:text-primary transition-colors line-clamp-1">{item.name}</h4>
-                    <p className="text-[10px] font-bold uppercase tracking-widest text-white/30 mt-1">{item.categoryName}</p>
-                  </div>
+                    <div>
+                      <h4 className="text-sm font-black text-white group-hover:text-primary transition-colors line-clamp-1">{item.name}</h4>
+                      <p className="text-[10px] font-bold uppercase tracking-widest text-white/30 mt-1">{item.categoryName}</p>
+                    </div>
 
-                  <div className="mt-auto flex items-center justify-between pt-4 border-t border-white/5">
-                    <span className="text-xl font-black text-white tracking-tighter">₹{item.price}</span>
+                    <div className="mt-auto pt-4 border-t border-white/5 space-y-2">
+                      <span className="text-xl font-black text-white tracking-tighter">
+                        {availablePortions.length > 0
+                          ? `From ₹${fromPrice.toFixed(2)}`
+                          : `₹${Number(item.price).toFixed(2)}`}
+                      </span>
 
-                    <div className="flex items-center gap-1 shrink-0">
-                      {cart[item.id] > 0 ? (
-                        <div className="flex items-center gap-2 bg-neutral-900 rounded-2xl border border-white/10 p-1">
-                          <button onClick={() => removeFromCart(item.id)} className="w-8 h-8 flex items-center justify-center rounded-xl hover:bg-white/10 text-white transition-colors">
-                            <Minus className="w-4 h-4" />
-                          </button>
-                          <span className="text-sm font-black w-6 text-center">{cart[item.id]}</span>
-                          <button onClick={() => addToCart(item.id)} className="w-8 h-8 flex items-center justify-center rounded-xl bg-primary text-white transition-all shadow-lg shadow-primary/20 active:scale-95">
-                            <Plus className="w-4 h-4" />
-                          </button>
+                      {availablePortions.length > 0 ? (
+                        <div className="space-y-1.5">
+                          {availablePortions.map((portion) => {
+                            const lineId = getCartItemId(item.id, portion);
+                            const quantity = cart[lineId]?.quantity || 0;
+                            const portionPrice = getPortionPrice(item, portion);
+
+                            return (
+                              <div
+                                key={`${item.id}-${portion}`}
+                                className="flex items-center justify-between gap-2"
+                              >
+                                <span className="text-[10px] font-bold text-white/70">
+                                  {formatPortionLabel(portion)} · ₹{portionPrice.toFixed(2)}
+                                </span>
+                                <div className="flex items-center gap-1 shrink-0">
+                                  {quantity > 0 ? (
+                                    <div className="flex items-center gap-2 bg-neutral-900 rounded-2xl border border-white/10 p-1">
+                                      <button
+                                        onClick={() => removeFromCart(item, portion)}
+                                        className="w-7 h-7 flex items-center justify-center rounded-xl hover:bg-white/10 text-white transition-colors"
+                                      >
+                                        <Minus className="w-3.5 h-3.5" />
+                                      </button>
+                                      <span className="text-xs font-black w-5 text-center">{quantity}</span>
+                                      <button
+                                        onClick={() => addToCart(item, portion)}
+                                        className="w-7 h-7 flex items-center justify-center rounded-xl bg-primary text-white transition-all shadow-lg shadow-primary/20 active:scale-95"
+                                      >
+                                        <Plus className="w-3.5 h-3.5" />
+                                      </button>
+                                    </div>
+                                  ) : (
+                                    <Button
+                                      variant="outline"
+                                      size="sm"
+                                      onClick={() => addToCart(item, portion)}
+                                      className="bg-white/5 border-white/10 hover:bg-primary hover:text-white hover:border-primary rounded-2xl h-9 px-3 text-[10px] font-black uppercase tracking-widest transition-all whitespace-nowrap"
+                                    >
+                                      <Plus className="w-3 h-3 mr-1" /> ADD
+                                    </Button>
+                                  )}
+                                </div>
+                              </div>
+                            );
+                          })}
                         </div>
                       ) : (
-                        <Button
-                          variant="outline"
-                          size="sm"
-                          onClick={() => addToCart(item.id)}
-                          className="bg-white/5 border-white/10 hover:bg-primary hover:text-white hover:border-primary rounded-2xl h-10 px-3 text-[10px] font-black uppercase tracking-widest transition-all whitespace-nowrap"
-                        >
-                          <Plus className="w-3 h-3 mr-1" /> ADD
-                        </Button>
+                        <div className="flex items-center gap-1 shrink-0 justify-end">
+                          {defaultQuantity > 0 ? (
+                            <div className="flex items-center gap-2 bg-neutral-900 rounded-2xl border border-white/10 p-1">
+                              <button
+                                onClick={() => removeFromCart(item, defaultPortion)}
+                                className="w-8 h-8 flex items-center justify-center rounded-xl hover:bg-white/10 text-white transition-colors"
+                              >
+                                <Minus className="w-4 h-4" />
+                              </button>
+                              <span className="text-sm font-black w-6 text-center">{defaultQuantity}</span>
+                              <button
+                                onClick={() => addToCart(item, defaultPortion)}
+                                className="w-8 h-8 flex items-center justify-center rounded-xl bg-primary text-white transition-all shadow-lg shadow-primary/20 active:scale-95"
+                              >
+                                <Plus className="w-4 h-4" />
+                              </button>
+                            </div>
+                          ) : (
+                            <Button
+                              variant="outline"
+                              size="sm"
+                              onClick={() => addToCart(item, defaultPortion)}
+                              className="bg-white/5 border-white/10 hover:bg-primary hover:text-white hover:border-primary rounded-2xl h-10 px-3 text-[10px] font-black uppercase tracking-widest transition-all whitespace-nowrap"
+                            >
+                              <Plus className="w-3 h-3 mr-1" /> ADD
+                            </Button>
+                          )}
+                        </div>
                       )}
                     </div>
-                  </div>
-                </motion.div>
-              ))}
+                  </motion.div>
+                );
+              })}
             </AnimatePresence>
           </div>
         </div>
@@ -780,18 +1056,19 @@ function OrderModal({
             <div>
               <h4 className="text-xl font-black text-white tracking-tight">Order Hub</h4>
               <p className="text-[9px] font-black text-white/30 uppercase tracking-[0.2em] mt-0.5">
-                {Object.values(cart).reduce((a, b) => a + b, 0)} New • {tableOrders?.data?.reduce((a: number, b: any) => a + (b.items?.length || 0), 0) || 0} Ordered
+                {Object.values(cart).reduce((total, line) => total + line.quantity, 0)} New • {tableOrders?.data?.reduce((a: number, b: any) => a + (b.items?.length || 0), 0) || 0} Ordered
               </p>
             </div>
           </div>
 
           <div className="flex-1 min-h-0 overflow-y-auto space-y-5 custom-scrollbar mb-10 pr-2">
             <AnimatePresence mode="popLayout">
-              {Object.entries(cart).map(([id, qty]) => {
-                const item = flattenedItems.find(i => i.id === id);
+              {Object.values(cart).map((line) => {
+                const item = flattenedItems.find((i) => i.id === line.menuItemId);
+                const lineTotal = line.unitPrice * line.quantity;
                 return (
                   <motion.div
-                    key={id}
+                    key={line.id}
                     layout
                     initial={{ opacity: 0, x: -20 }}
                     animate={{ opacity: 1, x: 0 }}
@@ -799,15 +1076,17 @@ function OrderModal({
                     className="flex items-center gap-4 group py-1"
                   >
                     <div className="w-10 h-10 rounded-xl bg-white/5 border border-white/10 flex items-center justify-center shrink-0 relative overflow-hidden">
-                      <span className="text-xs font-black italic text-primary z-10">{qty}x</span>
+                      <span className="text-xs font-black italic text-primary z-10">{line.quantity}x</span>
                       <div className="absolute inset-0 bg-primary/5 group-hover:bg-primary/10 transition-colors" />
                     </div>
                     <div className="flex-1 min-w-0">
                       <p className="text-xs font-black text-white truncate">{item?.name}</p>
-                      <p className="text-[9px] font-bold text-white/20 uppercase tracking-widest">₹{item?.price}</p>
+                      <p className="text-[9px] font-bold text-white/20 uppercase tracking-widest">
+                        {line.portionSize ? `${formatPortionLabel(line.portionSize)} · ` : ''}₹{line.unitPrice.toFixed(2)}
+                      </p>
                     </div>
                     <div className="text-right">
-                      <p className="text-sm font-black text-white italic">₹{(item?.price || 0) * qty}</p>
+                      <p className="text-sm font-black text-white italic">₹{lineTotal.toFixed(2)}</p>
                     </div>
                   </motion.div>
                 );
@@ -831,12 +1110,17 @@ function OrderModal({
                 <div className="space-y-3 opacity-60">
                   {tableOrders.data.map((order: any) =>
                     order.items?.map((item: any) => (
-                      <div key={item.id} className="flex items-center justify-between">
-                        <div className="flex items-center gap-3">
-                          <div className="w-8 h-8 rounded-lg bg-white/5 border border-white/10 flex items-center justify-center text-[10px] font-black text-white/40">
+                      <div key={item.id} className="flex items-center justify-between gap-3">
+                        <div className="flex items-center gap-3 min-w-0">
+                          <div className="w-8 h-8 rounded-lg bg-white/5 border border-white/10 flex items-center justify-center text-[10px] font-black text-white/40 shrink-0">
                             {item.quantity}x
                           </div>
-                          <span className="text-xs font-bold text-white/60">{item.menuItem?.name}</span>
+                          <span className="text-xs font-bold text-white/60 truncate">
+                            {item.menuItem?.name}
+                            {isPortionSize(item.customizations?.portionSize)
+                              ? ` (${formatPortionLabel(item.customizations.portionSize)})`
+                              : ''}
+                          </span>
                         </div>
                         <Badge variant="secondary" className="text-[8px] bg-white/5 border-white/10 text-white/40">{order.status}</Badge>
                       </div>
@@ -870,7 +1154,13 @@ function OrderModal({
               <Button
                 className="w-full h-16 rounded-[1.5rem] bg-primary hover:bg-primary/90 text-white shadow-2xl shadow-primary/30 flex items-center justify-center gap-3 group/send disabled:opacity-50 disabled:grayscale transition-all active:scale-[0.98]"
                 onClick={() => {
-                  const items = Object.entries(cart).map(([menuItemId, quantity]) => ({ menuItemId, quantity }));
+                  const items = Object.values(cart).map((line) => ({
+                    menuItemId: line.menuItemId,
+                    quantity: line.quantity,
+                    customizations: line.portionSize
+                      ? { portionSize: line.portionSize }
+                      : undefined,
+                  }));
                   onSubmit(items);
                 }}
                 disabled={Object.keys(cart).length === 0 || isSubmitting}
@@ -955,8 +1245,11 @@ function BillPreviewModal({
                   <span className="text-neutral-600 font-medium">
                     <span className="text-[10px] font-black mr-2 text-neutral-400">{item.quantity}x</span>
                     {item.menuItem?.name}
+                    {isPortionSize(item.customizations?.portionSize)
+                      ? ` (${formatPortionLabel(item.customizations.portionSize)})`
+                      : ''}
                   </span>
-                  <span className="font-bold text-neutral-900">₹{item.menuItem?.price * item.quantity}</span>
+                  <span className="font-bold text-neutral-900">₹{(item.priceAtOrder * item.quantity).toFixed(2)}</span>
                 </div>
               ))}
             </div>
@@ -1075,13 +1368,18 @@ function TableCard({
         <motion.div
           initial={{ opacity: 0 }}
           animate={{ opacity: 1 }}
-          className="mt-3 flex flex-col items-center"
+          className="mt-2 flex flex-col items-center gap-1 px-2 w-full"
         >
+          {table.currentCustomer?.fullName && (
+            <span className="text-[10px] font-black text-center leading-tight w-full truncate px-1" title={table.currentCustomer.fullName}>
+              {table.currentCustomer.fullName}
+            </span>
+          )}
           <Badge variant="primary" className="text-[10px] bg-white border-primary/20 flex items-center gap-1 py-0 px-2 h-5">
             {getStageIcon(table.aiCurrentStage || 'Main')}
             {table.aiCurrentStage || 'Main'}
           </Badge>
-          <span className="text-[9px] font-black uppercase tracking-tighter mt-1 opacity-60">
+          <span className="text-[9px] font-black uppercase tracking-tighter opacity-60">
             Est. ~{table.estimatedFreeAt ? Math.max(1, Math.round((new Date(table.estimatedFreeAt).getTime() - Date.now()) / 60000)) : 15}m
           </span>
         </motion.div>
@@ -1097,6 +1395,12 @@ function TableCard({
             className="absolute inset-0 bg-white rounded-[2rem] shadow-2xl p-4 flex flex-col gap-2 z-20 border border-neutral-100"
             onClick={(e) => e.stopPropagation()}
           >
+            {table.currentCustomer?.fullName && (
+              <div className="flex items-center gap-1.5 bg-primary/5 rounded-xl px-3 py-1.5">
+                <Users className="w-3.5 h-3.5 text-primary flex-shrink-0" />
+                <span className="text-[11px] font-black text-primary truncate">{table.currentCustomer.fullName}</span>
+              </div>
+            )}
             <div className="grid grid-cols-2 gap-1 flex-1">
               <button
                 onClick={() => { onStatusChange(table, 'AVAILABLE'); setShowMenu(false); }}

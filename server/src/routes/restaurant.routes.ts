@@ -1,6 +1,6 @@
 import { Router } from 'express';
 import * as restaurantController from '../controllers/restaurant.controller';
-import { authenticate, authorize } from '../middleware/auth';
+import { authenticate, authorize, requireApprovedRestaurant } from '../middleware/auth';
 import { validate } from '../validators/validate';
 import {
   createTableSchema,
@@ -15,6 +15,7 @@ const router = Router();
 // All routes require authentication
 router.use(authenticate);
 router.use(authorize('RESTAURANT_OWNER', 'MANAGER', 'KITCHEN_STAFF', 'ADMIN'));
+router.use(requireApprovedRestaurant);
 
 // Restaurant profile
 router.get('/:restaurantId', restaurantController.getRestaurantProfile);
@@ -33,6 +34,9 @@ router.put(
   validate(updateTableStatusSchema),
   restaurantController.updateTableStatus
 );
+
+// Walk-in customer seating
+router.post('/:restaurantId/walk-in-customer', restaurantController.createWalkInCustomer);
 
 // Menu management
 router.get('/:restaurantId/menu', restaurantController.getMenu);
@@ -72,6 +76,10 @@ router.put(
   '/:restaurantId/orders/:orderId/status',
   validate(updateOrderStatusSchema),
   restaurantController.updateOrderStatus
+);
+router.put(
+  '/:restaurantId/orders/:orderId/items/:itemId/status',
+  restaurantController.updateOrderItemStatus
 );
 router.post('/:restaurantId/orders/:orderId/kitchen', restaurantController.sendOrderToKitchen);
 

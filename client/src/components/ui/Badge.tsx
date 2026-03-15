@@ -2,17 +2,17 @@ import { cva, type VariantProps } from 'class-variance-authority';
 import { cn } from '@/utils/cn';
 
 const badgeVariants = cva(
-  'inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium',
+  'inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-semibold border',
   {
     variants: {
       variant: {
-        default: 'bg-neutral-100 text-neutral-700',
-        primary: 'bg-primary-100 text-primary-700',
-        secondary: 'bg-secondary-100 text-secondary-700',
-        success: 'bg-green-100 text-green-700',
-        warning: 'bg-yellow-100 text-yellow-700',
-        danger: 'bg-red-100 text-red-700',
-        info: 'bg-blue-100 text-blue-700',
+        default: 'bg-neutral-100 text-neutral-700 border-neutral-200',
+        primary: 'bg-primary-50 text-primary-700 border-primary-200',
+        secondary: 'bg-accent-50 text-accent-700 border-accent-200',
+        success: 'bg-emerald-50 text-emerald-700 border-emerald-200',
+        warning: 'bg-amber-50 text-amber-700 border-amber-200',
+        danger: 'bg-red-50 text-red-700 border-red-200',
+        info: 'bg-sky-50 text-sky-700 border-sky-200',
       },
       size: {
         sm: 'text-xs px-2 py-0.5',
@@ -118,7 +118,8 @@ export function BookingStatusBadge({ status }: { status: string }) {
 }
 
 // Dietary tags
-export function DietaryTag({ tag }: { tag: string }) {
+export function DietaryTag({ tag, type }: { tag?: string; type?: string }) {
+  const value = tag || type || 'standard';
   const variants: Record<string, 'success' | 'danger' | 'info' | 'warning'> = {
     veg: 'success',
     'non-veg': 'danger',
@@ -130,8 +131,8 @@ export function DietaryTag({ tag }: { tag: string }) {
   };
 
   return (
-    <Badge variant={variants[tag.toLowerCase()] || 'default'} size="sm">
-      {tag}
+    <Badge variant={variants[value.toLowerCase()] || 'default'} size="sm">
+      {value}
     </Badge>
   );
 }

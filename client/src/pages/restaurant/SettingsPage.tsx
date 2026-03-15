@@ -1,7 +1,6 @@
 import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { motion } from 'framer-motion';
-import { Save, Building2, MapPin, Phone, Mail, Clock, Image as ImageIcon } from 'lucide-react';
+import { Save, Building2, MapPin, Phone, Mail, Clock } from 'lucide-react';
 import { Card, CardContent, CardHeader, CardTitle, Button, Input, Skeleton } from '@/components/ui';
 import { restaurantService } from '@/services/restaurantService';
 import { useAuthStore } from '@/store/authStore';
@@ -14,7 +13,7 @@ export function SettingsPage() {
 
   const { data: restaurant, isLoading } = useQuery({
     queryKey: ['restaurantSettings', restaurantId],
-    queryFn: () => restaurantService.getRestaurantDetails(restaurantId!),
+    queryFn: () => restaurantService.getSettings(restaurantId!),
     enabled: !!restaurantId,
   });
 
@@ -34,7 +33,7 @@ export function SettingsPage() {
   });
 
   const updateMutation = useMutation({
-    mutationFn: (data: any) => restaurantService.updateRestaurant(restaurantId!, data),
+    mutationFn: (data: any) => restaurantService.updateSettings(restaurantId!, data),
     onSuccess: () => {
       toast.success('Settings updated successfully');
       queryClient.invalidateQueries({ queryKey: ['restaurantSettings', restaurantId] });

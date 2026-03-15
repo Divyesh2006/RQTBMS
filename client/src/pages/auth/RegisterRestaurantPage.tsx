@@ -1,18 +1,23 @@
-import { useState } from 'react';
+import { useState, useEffect } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { motion, AnimatePresence } from 'framer-motion';
 import {
-  User,
+  Check,
+  ClipboardCheck,
+  Clock,
+  FileBadge,
+  FileText,
+  KeyRound,
+  Landmark,
   Mail,
-  Lock,
+  MapPin,
   Phone,
+  ShieldCheck,
+  Store,
+  User,
   Eye,
   EyeOff,
   AlertCircle,
-  Check,
-  Building2,
-  MapPin,
-  Clock,
   ArrowRight,
   ArrowLeft,
 } from 'lucide-react';
@@ -20,11 +25,97 @@ import { Button, Input, Card, CardContent } from '@/components/ui';
 import { useAuthStore } from '@/store/authStore';
 import { authService } from '@/services/authService';
 
-type Step = 'account' | 'restaurant' | 'details';
+type Step = 'account' | 'business' | 'floorPlan' | 'verification';
+
+const INDIAN_PHONE_REGEX = /^(?:\+91[\s-]?)?[6-9]\d{9}$/;
+const GSTIN_REGEX = /^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z][1-9A-Z]Z[0-9A-Z]$/;
+const FSSAI_REGEX = /^\d{14}$/;
+const PAN_REGEX = /^[A-Z]{5}[0-9]{4}[A-Z]$/;
+
+const indianStates = [
+  'Andhra Pradesh',
+  'Arunachal Pradesh',
+  'Assam',
+  'Bihar',
+  'Chhattisgarh',
+  'Delhi',
+  'Goa',
+  'Gujarat',
+  'Haryana',
+  'Himachal Pradesh',
+  'Jharkhand',
+  'Karnataka',
+  'Kerala',
+  'Madhya Pradesh',
+  'Maharashtra',
+  'Manipur',
+  'Meghalaya',
+  'Mizoram',
+  'Nagaland',
+  'Odisha',
+  'Punjab',
+  'Rajasthan',
+  'Sikkim',
+  'Tamil Nadu',
+  'Telangana',
+  'Tripura',
+  'Uttar Pradesh',
+  'Uttarakhand',
+  'West Bengal',
+  'Jammu and Kashmir',
+  'Ladakh',
+  'Chandigarh',
+  'Puducherry',
+];
+
+const cuisineTypes = [
+  'North Indian',
+  'South Indian',
+  'Mughlai',
+  'Biryani & Kebab',
+  'Street Food',
+  'Regional Thali',
+  'Chinese',
+  'Italian',
+  'Cafe & Bakery',
+  'Fine Dining',
+  'Multi-Cuisine',
+  'Cloud Kitchen',
+];
+
+const stepMeta: Array<{ id: Step; label: string }> = [
+  { id: 'account', label: 'Account' },
+  { id: 'business', label: 'Business' },
+  { id: 'floorPlan', label: 'Floor Plan' },
+  { id: 'verification', label: 'Verification' },
+];
+
+const normalizePhone = (value: string) => {
+  const digits = value.replace(/\D/g, '');
+  if (digits.length === 10) return `+91${digits}`;
+  if (digits.length === 12 && digits.startsWith('91')) return `+${digits}`;
+  return value.trim();
+};
 
 export function RegisterRestaurantPage() {
   const navigate = useNavigate();
-  const setAuth = useAuthStore((state) => state.setAuth);
+  const { isAuthenticated, user, setAuth, logout } = useAuthStore();
+
+  // If already logged in as restaurant staff, redirect to dashboard
+  useEffect(() => {
+    const restaurantRoles = ['RESTAURANT_OWNER', 'MANAGER', 'KITCHEN_STAFF'];
+    if (isAuthenticated && user && restaurantRoles.includes(user.role)) {
+      navigate('/manage', { replace: true });
+    }
+  }, [isAuthenticated, user, navigate]);
+
+  // If logged in as different role, logout automatically
+  useEffect(() => {
+    const restaurantRoles = ['RESTAURANT_OWNER', 'MANAGER', 'KITCHEN_STAFF'];
+    if (isAuthenticated && user && !restaurantRoles.includes(user.role)) {
+      logout();
+    }
+  }, [isAuthenticated, user, logout]);
 
   const [step, setStep] = useState<Step>('account');
   const [showPassword, setShowPassword] = useState(false);
@@ -32,31 +123,52 @@ export function RegisterRestaurantPage() {
   const [error, setError] = useState('');
 
   const [formData, setFormData] = useState({
-    // Account details
-    name: '',
+    // Step 1 - Account
+    firstName: '',
+    lastName: '',
     email: '',
     phone: '',
     password: '',
     confirmPassword: '',
-    // Restaurant details
+
+    // Step 2 - Business
     restaurantName: '',
+    legalEntityName: '',
     description: '',
     cuisineType: '',
-    address: '',
+    restaurantPhone: '',
+
+    // Step 3 - Floor Plan + Address
+    addressLine1: '',
+    landmark: '',
     city: '',
     state: '',
-    zipCode: '',
-    // Operating hours
+    pincode: '',
     openTime: '09:00',
-    closeTime: '22:00',
-    averageWaitTime: '30',
+    closeTime: '23:00',
+    averageWaitTime: '25',
+    tableCount: '12',
+    seatingCapacity: '48',
+    avgDiningDuration: '75',
+
+    // Step 4 - Verification
+    gstin: '',
+    fssaiNumber: '',
+    panNumber: '',
+    acceptTerms: false,
+    acceptGstDeclaration: false,
+    acceptFssaiDeclaration: false,
   });
 
   const handleChange = (
     e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement>
   ) => {
-    const { name, value } = e.target;
-    setFormData((prev) => ({ ...prev, [name]: value }));
+    const { name, value, type } = e.target as HTMLInputElement;
+    const checked = (e.target as HTMLInputElement).checked;
+    setFormData((prev) => ({
+      ...prev,
+      [name]: type === 'checkbox' ? checked : value,
+    }));
     setError('');
   };
 
@@ -74,8 +186,12 @@ export function RegisterRestaurantPage() {
   const validateStep = (currentStep: Step): boolean => {
     switch (currentStep) {
       case 'account':
-        if (!formData.name || !formData.email || !formData.phone) {
+        if (!formData.firstName || !formData.lastName || !formData.email || !formData.phone) {
           setError('Please fill in all fields');
+          return false;
+        }
+        if (!INDIAN_PHONE_REGEX.test(formData.phone.trim())) {
+          setError('Enter a valid Indian mobile number (10 digits).');
           return false;
         }
         if (!isPasswordValid) {
@@ -87,15 +203,49 @@ export function RegisterRestaurantPage() {
           return false;
         }
         return true;
-      case 'restaurant':
-        if (!formData.restaurantName || !formData.cuisineType) {
-          setError('Please fill in all required fields');
+      case 'business':
+        if (!formData.restaurantName || !formData.legalEntityName || !formData.cuisineType) {
+          setError('Please fill in all business details');
+          return false;
+        }
+        if (!formData.restaurantPhone || !INDIAN_PHONE_REGEX.test(formData.restaurantPhone.trim())) {
+          setError('Enter a valid restaurant contact number');
           return false;
         }
         return true;
-      case 'details':
-        if (!formData.address || !formData.city || !formData.state || !formData.zipCode) {
+      case 'floorPlan':
+        if (!formData.addressLine1 || !formData.city || !formData.state || !formData.pincode) {
           setError('Please fill in all address fields');
+          return false;
+        }
+        if (!/^[1-9][0-9]{5}$/.test(formData.pincode.trim())) {
+          setError('Pincode must be a valid 6-digit Indian code');
+          return false;
+        }
+        if (formData.openTime >= formData.closeTime) {
+          setError('Closing time must be after opening time');
+          return false;
+        }
+        if (Number(formData.tableCount) <= 0 || Number(formData.seatingCapacity) <= 0) {
+          setError('Table count and seating capacity must be greater than zero');
+          return false;
+        }
+        return true;
+      case 'verification':
+        if (!GSTIN_REGEX.test(formData.gstin.toUpperCase())) {
+          setError('Enter a valid GSTIN number');
+          return false;
+        }
+        if (!FSSAI_REGEX.test(formData.fssaiNumber.trim())) {
+          setError('FSSAI license must be a 14-digit number');
+          return false;
+        }
+        if (!PAN_REGEX.test(formData.panNumber.toUpperCase())) {
+          setError('Enter a valid PAN number');
+          return false;
+        }
+        if (!formData.acceptTerms || !formData.acceptGstDeclaration || !formData.acceptFssaiDeclaration) {
+          setError('Please accept all declarations to continue');
           return false;
         }
         return true;
@@ -107,13 +257,15 @@ export function RegisterRestaurantPage() {
   const handleNext = () => {
     if (!validateStep(step)) return;
 
-    if (step === 'account') setStep('restaurant');
-    else if (step === 'restaurant') setStep('details');
+    if (step === 'account') setStep('business');
+    else if (step === 'business') setStep('floorPlan');
+    else if (step === 'floorPlan') setStep('verification');
   };
 
   const handleBack = () => {
-    if (step === 'restaurant') setStep('account');
-    else if (step === 'details') setStep('restaurant');
+    if (step === 'business') setStep('account');
+    else if (step === 'floorPlan') setStep('business');
+    else if (step === 'verification') setStep('floorPlan');
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -123,23 +275,33 @@ export function RegisterRestaurantPage() {
     setIsLoading(true);
 
     try {
+      const ownerName = `${formData.firstName} ${formData.lastName}`.trim();
+      const complianceBlock = `Compliance: GSTIN ${formData.gstin.toUpperCase()}, FSSAI ${formData.fssaiNumber}, PAN ${formData.panNumber.toUpperCase()}`;
+      const operationsBlock = `Ops Baseline: ${formData.tableCount} tables, ${formData.seatingCapacity} seats, avg dining ${formData.avgDiningDuration} mins`;
+      const finalDescription = [formData.description, complianceBlock, operationsBlock]
+        .filter(Boolean)
+        .join('\n');
+
       const response = await authService.registerRestaurant({
-        // Owner details
-        name: formData.name,
+        name: ownerName,
+        fullName: ownerName,
         email: formData.email,
-        phone: formData.phone,
+        phone: normalizePhone(formData.phone),
         password: formData.password,
-        // Restaurant details
+
         restaurantName: formData.restaurantName,
-        description: formData.description,
+        description: finalDescription,
         cuisineType: formData.cuisineType,
-        address: `${formData.address}, ${formData.city}, ${formData.state} ${formData.zipCode}`,
+        address: `${formData.addressLine1}${formData.landmark ? `, ${formData.landmark}` : ''}, ${formData.city}, ${formData.state} ${formData.pincode}, India`,
+        restaurantPhone: normalizePhone(formData.restaurantPhone),
+        restaurantEmail: formData.email,
         openTime: formData.openTime,
         closeTime: formData.closeTime,
         averageWaitTime: parseInt(formData.averageWaitTime),
       });
+
       setAuth(response.user, response.accessToken, response.refreshToken);
-      navigate('/restaurant');
+      navigate('/manage');
     } catch (err: any) {
       setError(err.response?.data?.message || 'Registration failed. Please try again.');
     } finally {
@@ -147,33 +309,11 @@ export function RegisterRestaurantPage() {
     }
   };
 
-  const cuisineTypes = [
-    'Italian',
-    'Chinese',
-    'Indian',
-    'Mexican',
-    'Japanese',
-    'Thai',
-    'American',
-    'French',
-    'Mediterranean',
-    'Korean',
-    'Vietnamese',
-    'Other',
-  ];
-
-  const steps = [
-    { id: 'account', label: 'Account' },
-    { id: 'restaurant', label: 'Restaurant' },
-    { id: 'details', label: 'Details' },
-  ];
-
-  const currentStepIndex = steps.findIndex((s) => s.id === step);
+  const currentStepIndex = stepMeta.findIndex((s) => s.id === step);
 
   return (
-    <div className="min-h-screen bg-gradient-to-b from-secondary-50 to-white flex flex-col">
-      {/* Header */}
-      <header className="p-4">
+    <div className="min-h-screen bg-[#f3f4f8] flex flex-col">
+      <header className="p-4 border-b border-neutral-200 bg-white/90 backdrop-blur-xl">
         <Link to="/" className="flex items-center gap-2 w-fit">
           <div className="w-10 h-10 bg-primary rounded-xl flex items-center justify-center">
             <span className="text-white font-bold text-xl">Q</span>
@@ -184,31 +324,29 @@ export function RegisterRestaurantPage() {
         </Link>
       </header>
 
-      {/* Main Content */}
       <main className="flex-1 flex items-center justify-center p-4 py-8">
         <motion.div
           initial={{ opacity: 0, y: 20 }}
           animate={{ opacity: 1, y: 0 }}
           transition={{ duration: 0.3 }}
-          className="w-full max-w-lg"
+          className="w-full max-w-4xl"
         >
-          <Card className="shadow-lg">
-            <CardContent className="p-8">
-              <div className="text-center mb-8">
-                <h1 className="text-2xl font-heading font-bold text-neutral-900 mb-2">
-                  Register Your Restaurant
+          <Card className="shadow-floating rounded-[1.75rem] border-neutral-200">
+            <CardContent className="p-6 md:p-8">
+              <div className="text-center mb-7">
+                <h1 className="text-3xl font-heading font-extrabold text-neutral-900 tracking-tight mb-2">
+                  Join the QueueDine Network
                 </h1>
                 <p className="text-neutral-600">
-                  Join QueueDine to manage your queue efficiently
+                  Enable AI-powered operations and complete your partner onboarding for India.
                 </p>
               </div>
 
-              {/* Progress Steps */}
-              <div className="flex items-center justify-center mb-8">
-                {steps.map((s, index) => (
-                  <div key={s.id} className="flex items-center">
+              <div className="grid grid-cols-4 gap-2 md:gap-4 mb-8">
+                {stepMeta.map((s, index) => (
+                  <div key={s.id} className="flex flex-col items-center">
                     <div
-                      className={`w-10 h-10 rounded-full flex items-center justify-center font-medium transition-colors ${
+                      className={`w-10 h-10 rounded-full flex items-center justify-center font-bold transition-colors ${
                         index <= currentStepIndex
                           ? 'bg-primary text-white'
                           : 'bg-neutral-100 text-neutral-400'
@@ -220,13 +358,9 @@ export function RegisterRestaurantPage() {
                         index + 1
                       )}
                     </div>
-                    {index < steps.length - 1 && (
-                      <div
-                        className={`w-12 h-1 mx-2 rounded transition-colors ${
-                          index < currentStepIndex ? 'bg-primary' : 'bg-neutral-100'
-                        }`}
-                      />
-                    )}
+                    <p className={`text-[11px] font-bold uppercase mt-2 tracking-[0.08em] ${index <= currentStepIndex ? 'text-primary' : 'text-neutral-400'}`}>
+                      {s.label}
+                    </p>
                   </div>
                 ))}
               </div>
@@ -244,7 +378,6 @@ export function RegisterRestaurantPage() {
 
               <form onSubmit={handleSubmit}>
                 <AnimatePresence mode="wait">
-                  {/* Step 1: Account Details */}
                   {step === 'account' && (
                     <motion.div
                       key="account"
@@ -253,22 +386,39 @@ export function RegisterRestaurantPage() {
                       exit={{ opacity: 0, x: -20 }}
                       className="space-y-5"
                     >
-                      <Input
-                        label="Your Full Name"
-                        type="text"
-                        name="name"
-                        placeholder="Enter your full name"
-                        value={formData.name}
-                        onChange={handleChange}
-                        leftIcon={<User className="w-5 h-5" />}
-                        required
-                      />
+                      <div className="rounded-2xl border border-neutral-200 bg-neutral-50 p-4 text-xs text-neutral-600 font-medium">
+                        <p className="font-bold text-neutral-900 mb-1">Owner Information</p>
+                        Create your administrator account to manage your restaurant on QueueDine.
+                      </div>
+
+                      <div className="grid md:grid-cols-2 gap-4">
+                        <Input
+                          label="First Name"
+                          type="text"
+                          name="firstName"
+                          placeholder="John"
+                          value={formData.firstName}
+                          onChange={handleChange}
+                          leftIcon={<User className="w-5 h-5" />}
+                          required
+                        />
+                        <Input
+                          label="Last Name"
+                          type="text"
+                          name="lastName"
+                          placeholder="Doe"
+                          value={formData.lastName}
+                          onChange={handleChange}
+                          leftIcon={<User className="w-5 h-5" />}
+                          required
+                        />
+                      </div>
 
                       <Input
-                        label="Email"
+                        label="Work Email"
                         type="email"
                         name="email"
-                        placeholder="Enter your email"
+                        placeholder="owner@restaurant.in"
                         value={formData.email}
                         onChange={handleChange}
                         leftIcon={<Mail className="w-5 h-5" />}
@@ -279,10 +429,11 @@ export function RegisterRestaurantPage() {
                         label="Phone Number"
                         type="tel"
                         name="phone"
-                        placeholder="Enter your phone number"
+                        placeholder="+91 98XXXXXXXX"
                         value={formData.phone}
                         onChange={handleChange}
                         leftIcon={<Phone className="w-5 h-5" />}
+                        helperText="Use your primary WhatsApp-enabled number for real-time ops alerts."
                         required
                       />
 
@@ -294,7 +445,7 @@ export function RegisterRestaurantPage() {
                           placeholder="Create a password"
                           value={formData.password}
                           onChange={handleChange}
-                          leftIcon={<Lock className="w-5 h-5" />}
+                          leftIcon={<KeyRound className="w-5 h-5" />}
                           rightIcon={
                             <button
                               type="button"
@@ -338,7 +489,7 @@ export function RegisterRestaurantPage() {
                         placeholder="Confirm your password"
                         value={formData.confirmPassword}
                         onChange={handleChange}
-                        leftIcon={<Lock className="w-5 h-5" />}
+                        leftIcon={<KeyRound className="w-5 h-5" />}
                         error={
                           formData.confirmPassword && !doPasswordsMatch
                             ? 'Passwords do not match'
@@ -349,29 +500,44 @@ export function RegisterRestaurantPage() {
                     </motion.div>
                   )}
 
-                  {/* Step 2: Restaurant Details */}
-                  {step === 'restaurant' && (
+                  {step === 'business' && (
                     <motion.div
-                      key="restaurant"
+                      key="business"
                       initial={{ opacity: 0, x: 20 }}
                       animate={{ opacity: 1, x: 0 }}
                       exit={{ opacity: 0, x: -20 }}
                       className="space-y-5"
                     >
+                      <div className="rounded-2xl border border-neutral-200 bg-neutral-50 p-4 text-xs text-neutral-600 font-medium">
+                        <p className="font-bold text-neutral-900 mb-1">Business Identity</p>
+                        Capture your brand, legal business name, and core dining profile for marketplace placement.
+                      </div>
+
                       <Input
-                        label="Restaurant Name"
+                        label="Brand / Outlet Name"
                         type="text"
                         name="restaurantName"
-                        placeholder="Enter restaurant name"
+                        placeholder="The Golden Grill & Bar"
                         value={formData.restaurantName}
                         onChange={handleChange}
-                        leftIcon={<Building2 className="w-5 h-5" />}
+                        leftIcon={<Store className="w-5 h-5" />}
+                        required
+                      />
+
+                      <Input
+                        label="Legal Entity Name"
+                        type="text"
+                        name="legalEntityName"
+                        placeholder="Golden Hospitality Private Limited"
+                        value={formData.legalEntityName}
+                        onChange={handleChange}
+                        leftIcon={<Landmark className="w-5 h-5" />}
                         required
                       />
 
                       <div>
                         <label className="block text-sm font-medium text-neutral-700 mb-2">
-                          Cuisine Type
+                          Cuisine Focus
                         </label>
                         <select
                           name="cuisineType"
@@ -380,7 +546,7 @@ export function RegisterRestaurantPage() {
                           className="w-full px-4 py-3 bg-white border border-neutral-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-primary focus:border-transparent transition-all"
                           required
                         >
-                          <option value="">Select cuisine type</option>
+                          <option value="">Select primary cuisine</option>
                           {cuisineTypes.map((cuisine) => (
                             <option key={cuisine} value={cuisine}>
                               {cuisine}
@@ -389,25 +555,109 @@ export function RegisterRestaurantPage() {
                         </select>
                       </div>
 
+                      <Input
+                        label="Restaurant Contact Number"
+                        type="tel"
+                        name="restaurantPhone"
+                        placeholder="+91 9XXXXXXXXX"
+                        value={formData.restaurantPhone}
+                        onChange={handleChange}
+                        leftIcon={<Phone className="w-5 h-5" />}
+                        required
+                      />
+
                       <div>
                         <label className="block text-sm font-medium text-neutral-700 mb-2">
-                          Description
+                          Brand Description
                         </label>
                         <textarea
                           name="description"
                           value={formData.description}
                           onChange={handleChange}
-                          placeholder="Describe your restaurant..."
+                          placeholder="Briefly describe ambience, signature dishes, and ideal audience..."
                           rows={3}
                           className="w-full px-4 py-3 bg-white border border-neutral-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-primary focus:border-transparent transition-all resize-none"
                         />
                       </div>
+                    </motion.div>
+                  )}
 
-                      <div className="grid grid-cols-2 gap-4">
+                  {step === 'floorPlan' && (
+                    <motion.div
+                      key="floorPlan"
+                      initial={{ opacity: 0, x: 20 }}
+                      animate={{ opacity: 1, x: 0 }}
+                      exit={{ opacity: 0, x: -20 }}
+                      className="space-y-5"
+                    >
+                      <div className="rounded-2xl border border-neutral-200 bg-neutral-50 p-4 text-xs text-neutral-600 font-medium">
+                        <p className="font-bold text-neutral-900 mb-1">Floor & Operations</p>
+                        Configure service timings, seating footprint, and location details for queue prediction accuracy.
+                      </div>
+
+                      <Input
+                        label="Street Address"
+                        type="text"
+                        name="addressLine1"
+                        placeholder="Shop no / street / area"
+                        value={formData.addressLine1}
+                        onChange={handleChange}
+                        leftIcon={<MapPin className="w-5 h-5" />}
+                        required
+                      />
+
+                      <Input
+                        label="Landmark"
+                        type="text"
+                        name="landmark"
+                        placeholder="Near metro station / mall"
+                        value={formData.landmark}
+                        onChange={handleChange}
+                      />
+
+                      <div className="grid md:grid-cols-3 gap-4">
+                        <Input
+                          label="City"
+                          type="text"
+                          name="city"
+                          placeholder="Mumbai"
+                          value={formData.city}
+                          onChange={handleChange}
+                          required
+                        />
+
                         <div>
-                          <label className="block text-sm font-medium text-neutral-700 mb-2">
-                            Opening Time
-                          </label>
+                          <label className="block text-sm font-medium text-neutral-700 mb-2">State / UT</label>
+                          <select
+                            name="state"
+                            value={formData.state}
+                            onChange={handleChange}
+                            className="w-full px-4 py-3 bg-white border border-neutral-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-primary"
+                            required
+                          >
+                            <option value="">Select state</option>
+                            {indianStates.map((stateName) => (
+                              <option key={stateName} value={stateName}>
+                                {stateName}
+                              </option>
+                            ))}
+                          </select>
+                        </div>
+
+                        <Input
+                          label="Pincode"
+                          type="text"
+                          name="pincode"
+                          placeholder="400001"
+                          value={formData.pincode}
+                          onChange={handleChange}
+                          required
+                        />
+                      </div>
+
+                      <div className="grid md:grid-cols-2 gap-4">
+                        <div>
+                          <label className="block text-sm font-medium text-neutral-700 mb-2">Open Time</label>
                           <div className="relative">
                             <Clock className="absolute left-4 top-1/2 -translate-y-1/2 w-5 h-5 text-neutral-400" />
                             <input
@@ -415,14 +665,13 @@ export function RegisterRestaurantPage() {
                               name="openTime"
                               value={formData.openTime}
                               onChange={handleChange}
-                              className="w-full pl-12 pr-4 py-3 bg-white border border-neutral-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-primary focus:border-transparent"
+                              className="w-full pl-12 pr-4 py-3 bg-white border border-neutral-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-primary"
                             />
                           </div>
                         </div>
+
                         <div>
-                          <label className="block text-sm font-medium text-neutral-700 mb-2">
-                            Closing Time
-                          </label>
+                          <label className="block text-sm font-medium text-neutral-700 mb-2">Close Time</label>
                           <div className="relative">
                             <Clock className="absolute left-4 top-1/2 -translate-y-1/2 w-5 h-5 text-neutral-400" />
                             <input
@@ -430,115 +679,183 @@ export function RegisterRestaurantPage() {
                               name="closeTime"
                               value={formData.closeTime}
                               onChange={handleChange}
-                              className="w-full pl-12 pr-4 py-3 bg-white border border-neutral-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-primary focus:border-transparent"
+                              className="w-full pl-12 pr-4 py-3 bg-white border border-neutral-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-primary"
                             />
                           </div>
+                        </div>
+                      </div>
+
+                      <div>
+                        <label className="block text-sm font-medium text-neutral-700 mb-2">AI Baseline Settings</label>
+                        <div className="grid grid-cols-3 gap-3">
+                          <Input
+                            label="Avg Wait (mins)"
+                            name="averageWaitTime"
+                            type="number"
+                            min="5"
+                            max="180"
+                            value={formData.averageWaitTime}
+                            onChange={handleChange}
+                            required
+                          />
+                          <Input
+                            label="Table Count"
+                            name="tableCount"
+                            type="number"
+                            min="1"
+                            value={formData.tableCount}
+                            onChange={handleChange}
+                            required
+                          />
+                          <Input
+                            label="Seat Capacity"
+                            name="seatingCapacity"
+                            type="number"
+                            min="1"
+                            value={formData.seatingCapacity}
+                            onChange={handleChange}
+                            required
+                          />
+                        </div>
+                        <div className="mt-3 max-w-xs">
+                          <Input
+                            label="Avg Dining Duration (mins)"
+                            name="avgDiningDuration"
+                            type="number"
+                            min="30"
+                            max="240"
+                            value={formData.avgDiningDuration}
+                            onChange={handleChange}
+                            required
+                          />
                         </div>
                       </div>
                     </motion.div>
                   )}
 
-                  {/* Step 3: Address Details */}
-                  {step === 'details' && (
+                  {step === 'verification' && (
                     <motion.div
-                      key="details"
+                      key="verification"
                       initial={{ opacity: 0, x: 20 }}
                       animate={{ opacity: 1, x: 0 }}
                       exit={{ opacity: 0, x: -20 }}
                       className="space-y-5"
                     >
-                      <Input
-                        label="Street Address"
-                        type="text"
-                        name="address"
-                        placeholder="Enter street address"
-                        value={formData.address}
-                        onChange={handleChange}
-                        leftIcon={<MapPin className="w-5 h-5" />}
-                        required
-                      />
-
-                      <div className="grid grid-cols-2 gap-4">
-                        <Input
-                          label="City"
-                          type="text"
-                          name="city"
-                          placeholder="City"
-                          value={formData.city}
-                          onChange={handleChange}
-                          required
-                        />
-                        <Input
-                          label="State"
-                          type="text"
-                          name="state"
-                          placeholder="State"
-                          value={formData.state}
-                          onChange={handleChange}
-                          required
-                        />
+                      <div className="rounded-2xl border border-primary/20 bg-primary/5 p-4 text-xs text-primary-900 font-medium">
+                        <p className="font-bold mb-1">Compliance Verification</p>
+                        Required for partner approval by the QueueDine admin moderation team.
                       </div>
 
                       <Input
-                        label="ZIP Code"
+                        label="GSTIN"
                         type="text"
-                        name="zipCode"
-                        placeholder="ZIP Code"
-                        value={formData.zipCode}
+                        name="gstin"
+                        placeholder="27ABCDE1234F1Z5"
+                        value={formData.gstin}
                         onChange={handleChange}
+                        leftIcon={<FileBadge className="w-5 h-5" />}
                         required
                       />
 
-                      <div>
-                        <label className="block text-sm font-medium text-neutral-700 mb-2">
-                          Average Wait Time (minutes)
+                      <Input
+                        label="FSSAI License Number"
+                        type="text"
+                        name="fssaiNumber"
+                        placeholder="14-digit FSSAI no."
+                        value={formData.fssaiNumber}
+                        onChange={handleChange}
+                        leftIcon={<ShieldCheck className="w-5 h-5" />}
+                        required
+                      />
+
+                      <Input
+                        label="PAN"
+                        type="text"
+                        name="panNumber"
+                        placeholder="ABCDE1234F"
+                        value={formData.panNumber}
+                        onChange={handleChange}
+                        leftIcon={<FileText className="w-5 h-5" />}
+                        required
+                      />
+
+                      <div className="space-y-3 rounded-2xl border border-neutral-200 p-4 bg-white">
+                        <label className="flex items-start gap-3 text-sm text-neutral-700">
+                          <input
+                            type="checkbox"
+                            name="acceptGstDeclaration"
+                            checked={formData.acceptGstDeclaration}
+                            onChange={handleChange}
+                            className="mt-0.5"
+                          />
+                          <span>I confirm GSTIN belongs to my business entity and can be verified during audit.</span>
                         </label>
-                        <select
-                          name="averageWaitTime"
-                          value={formData.averageWaitTime}
-                          onChange={handleChange}
-                          className="w-full px-4 py-3 bg-white border border-neutral-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-primary focus:border-transparent"
-                        >
-                          <option value="15">15 minutes</option>
-                          <option value="30">30 minutes</option>
-                          <option value="45">45 minutes</option>
-                          <option value="60">60 minutes</option>
-                          <option value="90">90 minutes</option>
-                        </select>
+
+                        <label className="flex items-start gap-3 text-sm text-neutral-700">
+                          <input
+                            type="checkbox"
+                            name="acceptFssaiDeclaration"
+                            checked={formData.acceptFssaiDeclaration}
+                            onChange={handleChange}
+                            className="mt-0.5"
+                          />
+                          <span>I confirm FSSAI details are current and valid for food service operations.</span>
+                        </label>
+
+                        <label className="flex items-start gap-3 text-sm text-neutral-700">
+                          <input
+                            type="checkbox"
+                            name="acceptTerms"
+                            checked={formData.acceptTerms}
+                            onChange={handleChange}
+                            className="mt-0.5"
+                          />
+                          <span>I agree to QueueDine partner terms, settlement policies, and compliance checks.</span>
+                        </label>
+                      </div>
+
+                      <div className="rounded-2xl border border-neutral-200 bg-neutral-50 p-4 text-xs text-neutral-600">
+                        <p className="font-semibold text-neutral-800 mb-1">What happens next?</p>
+                        <p>After registration, your application appears in the admin moderation queue for verification and onboarding approval.</p>
                       </div>
                     </motion.div>
                   )}
                 </AnimatePresence>
 
-                {/* Navigation Buttons */}
                 <div className="flex gap-4 mt-8">
-                  {step !== 'account' && (
+                  {step !== 'account' ? (
                     <Button
                       type="button"
                       variant="outline"
-                      className="flex-1"
+                      className="flex-1 h-12"
                       onClick={handleBack}
                       leftIcon={<ArrowLeft className="w-5 h-5" />}
                     >
                       Back
                     </Button>
+                  ) : (
+                    <div className="flex-1" />
                   )}
-                  {step !== 'details' ? (
+
+                  {step !== 'verification' ? (
                     <Button
                       type="button"
-                      className="flex-1"
+                      className="flex-1 h-12"
                       onClick={handleNext}
                       rightIcon={<ArrowRight className="w-5 h-5" />}
                     >
-                      Continue
+                      {step === 'account' && 'Continue to Business Info'}
+                      {step === 'business' && 'Continue to Floor Plan'}
+                      {step === 'floorPlan' && 'Continue to Verification'}
                     </Button>
                   ) : (
                     <Button
                       type="submit"
-                      className="flex-1"
+                      className="flex-1 h-12"
+                      leftIcon={<ClipboardCheck className="w-4 h-4" />}
                       isLoading={isLoading}
                     >
-                      Register Restaurant
+                      Submit For Approval
                     </Button>
                   )}
                 </div>
@@ -548,7 +865,7 @@ export function RegisterRestaurantPage() {
                 <p className="text-neutral-600">
                   Already have an account?{' '}
                   <Link
-                    to="/login"
+                    to="/login/restaurant"
                     className="text-primary hover:text-primary-dark font-medium transition-colors"
                   >
                     Sign in

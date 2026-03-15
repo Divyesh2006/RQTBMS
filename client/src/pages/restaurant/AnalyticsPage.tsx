@@ -17,7 +17,7 @@ export function AnalyticsPage() {
   const user = useAuthStore((state) => state.user);
   const restaurantId = user?.restaurantId;
 
-  const { data: stats, isLoading } = useQuery({
+  const { isLoading } = useQuery({
     queryKey: ['restaurantStats', restaurantId],
     queryFn: () => restaurantService.getDashboardStats(restaurantId!),
     enabled: !!restaurantId,

@@ -7,3 +7,4 @@ export { BookingsPage } from './BookingsPage';
 export { OrdersPage } from './OrdersPage';
 export { AnalyticsPage } from './AnalyticsPage';
 export { SettingsPage } from './SettingsPage';
+export { PendingApprovalPage } from './PendingApprovalPage';

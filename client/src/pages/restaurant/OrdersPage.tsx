@@ -1,13 +1,14 @@
 import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { motion } from 'framer-motion';
-import { ShoppingBag, Clock, Check, X, Filter } from 'lucide-react';
+import { ShoppingBag, Clock, Check, Filter } from 'lucide-react';
 import { Card, CardContent, CardHeader, CardTitle, Badge, Skeleton, Button } from '@/components/ui';
 import { restaurantService } from '@/services/restaurantService';
 import { useAuthStore } from '@/store/authStore';
 import type { Order } from '@/types';
+import { formatPortionLabel, isPortionSize } from '@/utils/portionPricing';
 
-type FilterStatus = 'all' | 'PENDING' | 'CONFIRMED' | 'PREPARING' | 'READY' | 'COMPLETED';
+type FilterStatus = 'all' | 'PLACED' | 'CONFIRMED' | 'PREPARING' | 'READY' | 'COMPLETED';
 
 export function OrdersPage() {
   const user = useAuthStore((state) => state.user);
@@ -29,7 +30,7 @@ export function OrdersPage() {
 
   const getStatusColor = (status: Order['status']) => {
     switch (status) {
-      case 'PENDING':
+      case 'PLACED':
         return 'warning';
       case 'CONFIRMED':
         return 'secondary';
@@ -40,14 +41,14 @@ export function OrdersPage() {
       case 'COMPLETED':
         return 'default';
       case 'CANCELLED':
-        return 'error';
+        return 'danger';
       default:
         return 'default';
     }
   };
 
   const stats = {
-    pending: ordersList.filter((o) => o.status === 'PENDING').length,
+    pending: ordersList.filter((o) => o.status === 'PLACED').length,
     preparing: ordersList.filter((o) => o.status === 'PREPARING').length,
     ready: ordersList.filter((o) => o.status === 'READY').length,
     completed: ordersList.filter((o) => o.status === 'COMPLETED').length,
@@ -136,11 +137,11 @@ export function OrdersPage() {
       {/* Filter */}
       <div className="flex items-center gap-2 flex-wrap">
         <Filter className="w-5 h-5 text-neutral-500" />
-        {(['all', 'PENDING', 'CONFIRMED', 'PREPARING', 'READY', 'COMPLETED'] as FilterStatus[]).map(
+        {(['all', 'PLACED', 'CONFIRMED', 'PREPARING', 'READY', 'COMPLETED'] as FilterStatus[]).map(
           (status) => (
             <Button
               key={status}
-              variant={filter === status ? 'default' : 'outline'}
+              variant={filter === status ? 'primary' : 'outline'}
               size="sm"
               onClick={() => setFilter(status)}
             >
@@ -202,6 +203,9 @@ export function OrdersPage() {
                       >
                         <span>
                           {item.quantity}x {item.menuItem?.name || 'Item'}
+                          {isPortionSize(item.customizations?.portionSize)
+                            ? ` (${formatPortionLabel(item.customizations.portionSize)})`
+                            : ''}
                         </span>
                         <span>₹{(item.priceAtOrder * item.quantity).toFixed(2)}</span>
                       </div>

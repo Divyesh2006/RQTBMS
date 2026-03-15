@@ -36,10 +36,16 @@ export const errorHandler = (
 
   // Prisma errors
   if (err.name === 'PrismaClientKnownRequestError') {
+    console.error('Prisma error details:', {
+      code: err.code,
+      meta: err.meta,
+      message: err.message
+    });
     return res.status(400).json({
       success: false,
       message: 'Database operation failed',
       code: err.code,
+      ...(process.env.NODE_ENV !== 'production' && { details: err.message }),
     });
   }
 

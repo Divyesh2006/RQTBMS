@@ -19,6 +19,25 @@ export const useSocket = () => {
         auth: {
           token: accessToken,
         },
+        transports: ['polling', 'websocket'],
+        withCredentials: true,
+        reconnection: true,
+        reconnectionDelay: 1000,
+        reconnectionDelayMax: 5000,
+        reconnectionAttempts: 5,
+      });
+
+      // Add connection error handlers
+      socket.on('connect_error', (error) => {
+        console.error('Socket connection error:', error.message);
+      });
+
+      socket.on('connect', () => {
+        console.log('Socket connected successfully');
+      });
+
+      socket.on('disconnect', (reason) => {
+        console.log('Socket disconnected:', reason);
       });
     }
 
